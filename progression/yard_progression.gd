@@ -21,6 +21,9 @@ var _has_entry := false
 var _has_summit := false
 var _run: Dictionary = {}
 var _pending: Dictionary = {}
+# One already validated finish can await a durable bank without being
+# re-scored or lost to a later, unrelated recovery. Not persisted until saved.
+var _bank_retry: Dictionary = {}
 var _yard: Node3D
 var _robot: Node3D
 var _bound := false
@@ -97,12 +100,12 @@ func _on_recovery() -> void:
 	var frame := Engine.get_physics_frames()
 	_settle(frame)
 	_veto_frame = frame
-	_clear_attempt("Recovery: unbanked run forfeited; climb again")
+	_clear_attempt("Recovery: accepted finish retained; U retry bank" if not _bank_retry.is_empty() else "Recovery: unbanked run forfeited; climb again")
 
 func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 	var frame := Engine.get_physics_frames()
 	_settle(frame)
-	if not _valid(snapshot) or frame == _veto_frame or not _pending.is_empty():
+	if not _valid(snapshot) or frame == _veto_frame or not _pending.is_empty() or not _bank_retry.is_empty():
 		return
 	# The markers are bidirectional overlap volumes. Only a forward crossing
 	# can start ascent, award an ascent, begin descent, or reach the finish.
@@ -186,20 +189,48 @@ func _settle(frame: int) -> void:
 	var key := "%s:%s" % [earned.route, earned.profile]
 	var first_circuit: bool = data.completed.size() == 1 and not data.completed.has(earned.route)
 	var award := int(earned.points) + (CIRCUIT_BONUS if first_circuit else 0)
-	data.balance = mini(Store.MAX_POINTS, data.balance + award)
-	data.completed[earned.route] = mini(Store.MAX_POINTS, int(data.completed.get(earned.route, 0)) + 1)
-	data.bests[key] = maxi(int(data.bests.get(key, 0)), earned.points)
-	_persist()
-	state = "%s banked +%d • Return to climb" % [earned.route.capitalize(), earned.points]
-	if first_circuit:
-		state = "%s banked +%d +%d Yard Circuit • Return to climb" % [earned.route.capitalize(), earned.points, CIRCUIT_BONUS]
-	banked.emit(earned.route, award)
+	var next: Dictionary = data.duplicate(true)
+	next.balance = mini(Store.MAX_POINTS, next.balance + award)
+	next.completed[earned.route] = mini(Store.MAX_POINTS, int(next.completed.get(earned.route, 0)) + 1)
+	next.bests[key] = maxi(int(next.bests.get(key, 0)), earned.points)
+	_bank_retry = {"data":next, "route":earned.route, "points":earned.points, "award":award, "circuit":first_circuit}
+	retry_pending_bank()
+
+## U retries only a validated, settled game receipt. It never scores a new
+## marker, synthesizes travel or powers any feature before durable publication.
+func retry_pending_bank() -> bool:
+	if _bank_retry.is_empty():
+		return false
+	state = "%s finish accepted • U retry bank before quitting" % _bank_retry.route.capitalize()
+	if not save_ok:
+		save_notice = "Bank held in memory: original session save unavailable; preserved. This session cannot persist."
+		changed.emit()
+		return false
+	var error := Store.write(save_path, _bank_retry.data)
+	if error != OK:
+		save_notice = "Bank held (%d points): save write failed (%d). No new unlocks; U retry when writable." % [_bank_retry.award, error]
+		changed.emit()
+		return false
+	var receipt := _bank_retry
+	_bank_retry = {}
+	data = receipt.data
+	save_notice = ""
+	state = "%s banked +%d • Return to climb" % [receipt.route.capitalize(), receipt.points]
+	if receipt.circuit:
+		state = "%s banked +%d +%d Yard Circuit • Return to climb" % [receipt.route.capitalize(), receipt.points, CIRCUIT_BONUS]
+	banked.emit(receipt.route, receipt.award)
 	changed.emit()
+	return true
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.physical_keycode == KEY_U and event.pressed and not event.echo and not _bank_retry.is_empty():
+		retry_pending_bank()
+		get_viewport().set_input_as_handled()
 
 ## For the world lane: only register purchase once real lift is provisioned.
 ## Until then the HUD does not advertise an inert paid feature.
 func buy_available_shortcut(shortcut_id: String, actual_world_available: bool) -> bool:
-	if not actual_world_available or shortcut_id != Store.LIFT_ID or shortcut_id in data.unlocks or data.completed.is_empty() or data.balance < LIFT_PRICE:
+	if not _bank_retry.is_empty() or not actual_world_available or shortcut_id != Store.LIFT_ID or shortcut_id in data.unlocks or data.completed.is_empty() or data.balance < LIFT_PRICE:
 		return false
 	# A paid restoration is a durable transaction: the physical shuttle
 	# may depart only after both spend and unlock have been saved together.
