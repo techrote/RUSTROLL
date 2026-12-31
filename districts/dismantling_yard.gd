@@ -1,0 +1,199 @@
+extends Node3D
+## Editable procedural district. Deck coordinates represent TOP surfaces.
+## No position driving, teleports, scoring, or simulated grind claims.
+const Marker = preload("res://world/route_marker.gd")
+signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
+const DISTRICT_ID := "dismantling_yard"
+const START := Vector3(0, 0.95, 4)
+var markers: Dictionary = {}
+var surfaces: Dictionary = {}
+var palette: Dictionary = {}
+
+func _ready() -> void:
+	_make_palette()
+	_build()
+
+func bind_player(core: RigidBody3D) -> void:
+	for marker in markers.values():
+		marker.expected_player = core
+
+func _mat(color: Color, metal: float, glow: float = 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metal
+	m.roughness = 0.83
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = glow
+	return m
+
+func _make_palette() -> void:
+	palette = {
+		"deck": _mat(Color("#676159"), 0.47),
+		"grate": _mat(Color("#807d72"), 0.68),
+		"chalk": _mat(Color("#c2bb9a"), 0.20),
+		"iron": _mat(Color("#303633"), 0.65),
+		"rust": _mat(Color("#86502e"), 0.48),
+		"copper": _mat(Color("#536a5a"), 0.55),
+		"rail": _mat(Color("#a79b72"), 0.70),
+		"amber": _mat(Color("#e3b04e"), 0.10, 0.85),
+		"green": _mat(Color("#9fb39a"), 0.10, 0.60),
+	}
+
+func _box(parent: Node3D, pos: Vector3, size: Vector3, material: String) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.material_override = palette[material]
+	visual.position = pos
+	parent.add_child(visual)
+	return visual
+
+func _solid(id: String, pose: Transform3D, size: Vector3, material: String) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = id
+	body.transform = pose
+	body.collision_layer = 1
+	body.collision_mask = 0
+	add_child(body)
+	_box(body, Vector3.ZERO, size, material)
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	return body
+
+func _deck(id: String, a: Vector3, b: Vector3, width: float, material: String, edges := true) -> StaticBody3D:
+	var z := (b - a).normalized()
+	var x := Vector3.UP.cross(z).normalized()
+	var y := z.cross(x).normalized()
+	var basis := Basis(x, y, z)
+	var length := a.distance_to(b)
+	var body := _solid(id, Transform3D(basis, (a + b) * 0.5 - y * 0.22),
+		Vector3(width, 0.44, length + 0.11), material)
+	surfaces[id] = {"a": a, "b": b, "width": width, "body": body}
+	if edges:
+		for side in [-1.0, 1.0]:
+			_box(body, Vector3(side * (width * 0.5 - 0.20), 0.224, 0), Vector3(0.24, 0.025, length), "chalk")
+			_box(body, Vector3(side * (width * 0.5 - 0.13), -0.12, 0), Vector3(0.30, 0.36, length), "rust")
+		for step in range(1, int(length)):
+			var offset := -length * 0.5 + float(step)
+			_box(body, Vector3(0, 0.223, offset), Vector3(width - 1.0, 0.012, 0.04), "iron")
+	return body
+
+func _marker(id: String, kind: String, pos: Vector3, size: Vector3) -> void:
+	var area := Marker.new()
+	area.name = id
+	area.position = pos
+	area.configure(id, kind, size)
+	area.reached.connect(func(marker_id: String, marker_kind: String, snapshot: Dictionary):
+		marker_reached.emit(marker_id, marker_kind, snapshot))
+	add_child(area)
+	markers[id] = area
+	# Actual posts and lamps above each route boundary, not floating HUD geometry.
+	for side in [-1.0, 1.0]:
+		var post := pos + Vector3(side * (size.x * 0.5 + 0.15), 0.1, 0)
+		_box(self, post, Vector3(0.22, 2.7, 0.25), "iron")
+		_box(self, post + Vector3(0, 1.47, 0), Vector3(0.44, 0.27, 0.33), "amber" if kind == "summit" else "green")
+
+func _tower(x: float, z: float, y: float, height: float, width: float) -> void:
+	# Original braced steel structure, visual only outside playable route.
+	for dx in [-1.0, 1.0]:
+		for dz in [-1.0, 1.0]:
+			_box(self, Vector3(x + dx * width * 0.5, y + height * 0.5, z + dz * 1.7), Vector3(0.35, height, 0.35), "iron")
+	for i in range(1, int(height / 2.0) + 1):
+		var level := y + minf(float(i) * 2.0, height)
+		_box(self, Vector3(x, level, z - 1.7), Vector3(width + 0.35, 0.25, 0.30), "rust")
+		_box(self, Vector3(x, level, z + 1.7), Vector3(width + 0.35, 0.25, 0.30), "rust")
+		var brace := _box(self, Vector3(x, level - 1.0, z + 1.7), Vector3(sqrt(width * width + 4.0), 0.12, 0.18), "rust")
+		brace.rotation.z = atan2(2.0, width) * (1 if i % 2 == 0 else -1)
+	_box(self, Vector3(x, y + height + 0.25, z), Vector3(width + 1.0, 0.5, 4.4), "deck")
+
+func _drum(pos: Vector3, radius: float, height: float) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 20
+	var body := StaticBody3D.new()
+	body.position = pos
+	body.collision_layer = 1
+	body.collision_mask = 0
+	add_child(body)
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.material_override = palette.copper
+	body.add_child(visual)
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	for h in [-0.4, 0.4]:
+		var band := CylinderMesh.new()
+		band.top_radius = radius + 0.025
+		band.bottom_radius = radius + 0.025
+		band.height = 0.13
+		band.radial_segments = 20
+		var ring := MeshInstance3D.new()
+		ring.mesh = band
+		ring.material_override = palette.rust
+		ring.position.y = height * h
+		body.add_child(ring)
+
+func _build() -> void:
+	# Opening maintenance apron, three connected physical climb sections with rest pads.
+	_deck("opening", Vector3(0, 0, 10), Vector3(0, 0, -4), 9, "deck")
+	_deck("climb_a", Vector3(0, 0, -4), Vector3(0, 1.15, -17), 6, "grate")
+	_deck("rest_a", Vector3(0, 1.15, -17), Vector3(0, 1.15, -21), 7, "deck")
+	_deck("climb_b", Vector3(0, 1.15, -21), Vector3(0, 2.4, -35), 6, "grate")
+	_deck("rest_b", Vector3(0, 2.4, -35), Vector3(0, 2.4, -40), 8, "deck")
+	_deck("climb_c", Vector3(0, 2.4, -40), Vector3(0, 3.15, -49), 7, "grate")
+	_deck("summit", Vector3(0, 3.15, -49), Vector3(0, 3.15, -60), 21, "deck")
+	# Wide gentle scrap chute down the west line; a physical narrow rail alongside.
+	_deck("west_chute_a", Vector3(-3.3, 3.15, -60), Vector3(-3.3, 1.65, -78), 8.0, "grate")
+	_deck("west_transfer", Vector3(-3.3, 1.65, -78), Vector3(-3.3, 1.65, -82), 8.0, "deck")
+	_deck("west_chute_b", Vector3(-3.3, 1.65, -82), Vector3(-3.3, 0, -101), 8.0, "deck")
+	# East line is steeper, has an angled transition and a broad coasting shelf.
+	_deck("east_chute_a", Vector3(6.1, 3.15, -60), Vector3(7.4, 1.32, -72), 9.0, "rust")
+	_deck("east_transfer", Vector3(7.4, 1.32, -72), Vector3(7.4, 1.32, -83), 9.0, "grate")
+	_deck("east_chute_b", Vector3(7.4, 1.32, -83), Vector3(6.1, 0, -101), 9.0, "rust")
+	_deck("finish", Vector3(0, 0, -101), Vector3(0, 0, -115), 22, "deck")
+	var rail := _deck("west_rail", Vector3(-6.1, 3.6, -61), Vector3(-6.1, 2.17, -78), 0.75, "rail", false)
+	rail.add_to_group("rustroll_grind_surface")
+	rail.set_meta("surface_id", "yard_west_rail")
+	_deck("rail_entry", Vector3(-6.1, 3.15, -57), Vector3(-6.1, 3.6, -61), 1.15, "rail", false)
+	_deck("rail_exit", Vector3(-6.1, 2.17, -78), Vector3(-6.1, 1.65, -82), 1.15, "rail", false)
+	# Real low catch apron to recover falls/loose parts. Physical return incline to start.
+	_deck("catch_apron", Vector3(0, -1.9, -115), Vector3(0, -1.9, -13), 24, "iron", false)
+	_deck("catch_return", Vector3(8.5, -1.9, -13), Vector3(8.5, 0, 8), 5.0, "deck")
+	_deck("catch_connect", Vector3(8.5, 0, 8), Vector3(4.0, 0, 8), 4.0, "deck")
+	# Low actual curbs on catch shelf, not an invisible barrier or deletion volume.
+	_solid("catch_west_wall", Transform3D(Basis.IDENTITY, Vector3(-12, -1.45, -64)), Vector3(0.3, 0.9, 102), "rust")
+	_solid("catch_east_wall", Transform3D(Basis.IDENTITY, Vector3(12, -1.45, -64)), Vector3(0.3, 0.9, 102), "rust")
+	_marker("yard_entry", "entry", Vector3(0, 1.0, -2), Vector3(6, 2.4, 1.5))
+	_marker("yard_rest_a", "station", Vector3(0, 2.15, -19), Vector3(5.0, 2.4, 3))
+	_marker("yard_summit", "summit", Vector3(0, 4.15, -53), Vector3(17, 2.4, 2.0))
+	_marker("yard_west_entry", "route_entry", Vector3(-3.3, 4.02, -62), Vector3(7.7, 2.4, 2.0))
+	_marker("yard_east_entry", "route_entry", Vector3(6.35, 3.85, -62), Vector3(8.7, 2.4, 2.0))
+	_marker("yard_west_exit", "exit", Vector3(-3.3, 1.0, -103), Vector3(7.7, 2.4, 2.0))
+	_marker("yard_east_exit", "exit", Vector3(6.1, 1.0, -103), Vector3(8.7, 2.4, 2.0))
+	for z in [-12.0, -28.0, -44.0, -68.0, -90.0, -109.0]:
+		_tower(-15.2, z, -2.1, 10.0 if z > -50 else 7.0, 3.7)
+		_tower(15.5, z + 2.0, -2.1, 7.0 if z > -50 else 9.0, 4.1)
+	for z in [-8.0, -30.0, -42.0]:
+		_drum(Vector3(-8.7, 0.15, z), 1.5, 4.1)
+		_drum(Vector3(8.5, 0.1, z - 4.0), 1.2, 4.0)
+	for z in [-15, -31, -46, -65, -84, -110]:
+		_box(self, Vector3(0, 9.0, z), Vector3(26, 0.45, 0.65), "iron")
+		_box(self, Vector3(0, 8.7, z), Vector3(3.2, 0.15, 0.4), "amber")
+		var light := OmniLight3D.new()
+		light.light_color = Color("#ffd398")
+		light.light_energy = 1.2
+		light.omni_range = 12
+		light.position = Vector3(0, 8.2, z)
+		add_child(light)
