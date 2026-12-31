@@ -1,0 +1,22 @@
+; RUSTROLL bootstrap: run verified Rapier3D by default.
+config_version=5
+
+[application]
+config/name="RUSTROLL"
+run/main_scene="res://core/physics_lab.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[physics]
+common/physics_ticks_per_second=60
+3d/physics_engine="Rapier3D"
+3d/run_on_separate_thread=false
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.065, 0.073, 0.082, 1)

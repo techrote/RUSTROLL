@@ -1,0 +1,297 @@
+extends Node3D
+## A two-body articulated wheel + chassis test platform. This node is the
+## assembly owner; only the actual chassis is a player core / route marker.
+## Hinge, drive torque and wheel contact are native physics; no pose driving.
+signal recovery_started
+signal recovered
+signal part_detached(part_id: String, pose: Transform3D, impulse: Vector3)
+signal motion_sample(snapshot: Dictionary)
+
+const CoreScript = preload("res://robot/player_core.gd")
+const RADIUS := 0.72
+const MAX_WHEEL_RATE := 17.0
+const MAX_DRIVE_TORQUE := 40.0
+const MAX_STEER_TORQUE := 110.0
+const MAX_BALANCE_TORQUE := 190.0
+const MAX_HOP_IMPULSE := 80.0
+var core: RigidBody3D
+var wheel: RigidBody3D
+var axle: HingeJoint3D
+var head: Node3D
+var eye: MeshInstance3D
+var heading := Vector3.FORWARD
+var grounded := false
+var charge := 0.0
+var hop_was_held := false
+var brake := false
+var tilt := 0.0
+var assistance := 1.0
+var recover_pending := false
+var spawn_pose := Transform3D(Basis.IDENTITY, Vector3(0, 1.25, 0))
+var manual_input := false
+var command_throttle := 0.0
+var command_steer := 0.0
+var command_lean := 0.0
+var command_hop := false
+var command_brake := false
+var previous_tick := -1
+var last_drive_torque := 0.0
+var last_hop_impulse := 0.0
+var hops := 0
+var recoveries := 0
+
+func _ready() -> void:
+	preload("res://core/input_defaults.gd").install()
+	spawn_pose = global_transform
+	_build()
+
+func _mat(color: Color, metallic: float = 0.0, emission: float = 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metallic
+	m.roughness = 0.8
+	if emission > 0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emission
+	return m
+
+func _mesh(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var inst := MeshInstance3D.new()
+	inst.mesh = mesh
+	inst.material_override = mat
+	inst.position = pos
+	parent.add_child(inst)
+	return inst
+
+func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var shape := BoxMesh.new()
+	shape.size = size
+	return _mesh(parent, shape, pos, mat)
+
+func _cylinder(parent: Node3D, r: float, h: float, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var shape := CylinderMesh.new()
+	shape.top_radius = r
+	shape.bottom_radius = r
+	shape.height = h
+	shape.radial_segments = 32
+	return _mesh(parent, shape, pos, mat)
+
+func _build() -> void:
+	var iron := _mat(Color(0.27, 0.31, 0.32), 0.7)
+	var oxide := _mat(Color(0.57, 0.22, 0.08), 0.4)
+	var rubber := _mat(Color(0.075, 0.085, 0.08), 0.1)
+	var copper := _mat(Color(0.68, 0.46, 0.21), 0.65)
+	core = RigidBody3D.new()
+	core.name = "Core"
+	core.set_script(CoreScript)
+	core.mass = 10.0
+	core.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	core.center_of_mass = Vector3(0, 0.21, 0)
+	core.angular_damp = 0.75
+	core.linear_damp = 0.03
+	core.collision_layer = 2
+	core.collision_mask = 1
+	core.can_sleep = false
+	add_child(core)
+	core.add_to_group("rustroll_player_core")
+	var core_shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.84, 0.72, 0.67)
+	core_shape.shape = box
+	core_shape.position = Vector3(0, 0.91, 0)
+	core.add_child(core_shape)
+	var shell := _box(core, Vector3(0.84, 0.56, 0.66), Vector3(0, 0.91, 0), oxide)
+	shell.rotation.z = 0.035
+	_box(core, Vector3(0.94, 0.13, 0.72), Vector3(0, 0.64, 0), iron)
+	_box(core, Vector3(0.63, 0.12, 0.48), Vector3(0, 1.22, 0), iron)
+	# Twin offset articulated-looking linkage; these are decorative, not
+	# separate simulated spring links. The axle below is the true joint.
+	for side in [-1.0, 1.0]:
+		_box(core, Vector3(0.11, 0.82, 0.22), Vector3(side * 0.32, 0.34, 0), iron)
+		var barrel := _cylinder(core, 0.095, 0.46, Vector3(side * 0.32, 0.46, 0), copper)
+		barrel.rotation.x = 0.15
+		_box(core, Vector3(0.20, 0.13, 0.26), Vector3(side * 0.32, 0.02, 0), oxide)
+	head = Node3D.new()
+	head.position = Vector3(0, 1.29, -0.08)
+	core.add_child(head)
+	_box(head, Vector3(0.15, 0.36, 0.18), Vector3(0, 0.14, 0), copper)
+	var hood := _cylinder(head, 0.30, 0.36, Vector3(0, 0.44, -0.06), iron)
+	hood.rotation.x = PI / 2
+	eye = _cylinder(head, 0.24, 0.04, Vector3(0, 0.44, -0.26), _mat(Color(0.9, 0.76, 0.32), 0.1, 1.8))
+	eye.rotation.x = PI / 2
+	_box(head, Vector3(0.24, 0.12, 0.08), Vector3(0, 0.65, -0.24), oxide)
+
+	wheel = RigidBody3D.new()
+	wheel.name = "Wheel"
+	wheel.mass = 24.0
+	wheel.angular_damp = 0.06
+	wheel.linear_damp = 0.03
+	wheel.can_sleep = false
+	wheel.continuous_cd = true
+	wheel.contact_monitor = true
+	wheel.max_contacts_reported = 8
+	wheel.collision_layer = 4
+	wheel.collision_mask = 1
+	var grip := PhysicsMaterial.new()
+	grip.friction = 0.78
+	grip.bounce = 0.01
+	wheel.physics_material_override = grip
+	add_child(wheel)
+	var tyre_shape := CylinderShape3D.new()
+	tyre_shape.radius = RADIUS
+	tyre_shape.height = 0.47
+	var tyre_collision := CollisionShape3D.new()
+	tyre_collision.shape = tyre_shape
+	tyre_collision.rotation.z = PI / 2
+	wheel.add_child(tyre_collision)
+	var tyre := _cylinder(wheel, RADIUS, 0.47, Vector3.ZERO, rubber)
+	tyre.rotation.z = PI / 2
+	var rim := _cylinder(wheel, 0.52, 0.51, Vector3.ZERO, iron)
+	rim.rotation.z = PI / 2
+	var hub := _cylinder(wheel, 0.16, 0.55, Vector3.ZERO, copper)
+	hub.rotation.z = PI / 2
+	for i in range(12):
+		var angle := float(i) * TAU / 12.0
+		var rib := _box(wheel, Vector3(0.49, 0.07, 0.14),
+			Vector3(0, sin(angle) * 0.68, cos(angle) * 0.68), iron if i % 3 == 0 else rubber)
+		rib.rotation.x = -angle
+	axle = HingeJoint3D.new()
+	axle.name = "Axle"
+	axle.rotation.y = PI / 2
+	add_child(axle)
+	axle.node_a = axle.get_path_to(core)
+	axle.node_b = axle.get_path_to(wheel)
+	axle.exclude_nodes_from_collision = true
+	# Leave built-in motor disabled; torque pair is the bounded motor model.
+	axle.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, false)
+	heading = -global_basis.z
+
+## Native test/play adapter; not a world position or score override.
+func set_drive_input(throttle: float, steer: float, lean: float, hop: bool, braking: bool) -> void:
+	manual_input = true
+	command_throttle = clampf(throttle, -1, 1)
+	command_steer = clampf(steer, -1, 1)
+	command_lean = clampf(lean, -1, 1)
+	command_hop = hop
+	command_brake = braking
+
+func release_drive_input() -> void:
+	manual_input = false
+	command_throttle = 0.0
+	command_steer = 0.0
+	command_lean = 0.0
+	command_hop = false
+	command_brake = false
+
+func set_assist_profile(value: float) -> void:
+	assistance = clampf(value, 0.0, 1.0)
+
+func is_active_player() -> bool:
+	return not recover_pending and is_instance_valid(core)
+
+## Call only for a legitimate spawn / explicit recovery, never during a run.
+## Receivers can veto banking when recovery_started fires.
+func spawn_at(pose: Transform3D) -> void:
+	if recover_pending:
+		return
+	recover_pending = true
+	recovery_started.emit()
+	call_deferred("_finish_recovery", pose)
+
+func _finish_recovery(pose: Transform3D) -> void:
+	core.global_transform = pose
+	wheel.global_transform = pose
+	core.linear_velocity = Vector3.ZERO
+	core.angular_velocity = Vector3.ZERO
+	wheel.linear_velocity = Vector3.ZERO
+	wheel.angular_velocity = Vector3.ZERO
+	heading = -pose.basis.z
+	charge = 0.0
+	hop_was_held = false
+	last_hop_impulse = 0.0
+	recover_pending = false
+	recoveries += 1
+	recovered.emit()
+
+func _physics_process(delta: float) -> void:
+	if recover_pending or not is_instance_valid(core):
+		return
+	previous_tick = Engine.get_physics_frames()
+	var ground_probe := PhysicsRayQueryParameters3D.create(wheel.global_position,
+		wheel.global_position + Vector3.DOWN * (RADIUS + 0.12), 1)
+	var ground_hit := get_world_3d().direct_space_state.intersect_ray(ground_probe)
+	grounded = wheel.get_contact_count() > 0 and wheel.linear_velocity.y < 1.4 and not ground_hit.is_empty() and (ground_hit.normal as Vector3).y > 0.30
+	var throttle := command_throttle if manual_input else Input.get_action_strength("roll_forward") - Input.get_action_strength("roll_back")
+	var steer := command_steer if manual_input else Input.get_action_strength("roll_right") - Input.get_action_strength("roll_left")
+	var lean := command_lean if manual_input else Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left")
+	var hop := command_hop if manual_input else Input.is_action_pressed("hop")
+	brake = command_brake if manual_input else Input.is_action_pressed("brake")
+	if not manual_input and Input.is_action_just_pressed("recover"):
+		spawn_at(spawn_pose)
+		return
+	if wheel.global_position.y < -12.0:
+		spawn_at(spawn_pose)
+		return
+	var planar_speed := Vector2(core.linear_velocity.x, core.linear_velocity.z).length()
+	heading = heading.rotated(Vector3.UP, -steer * delta * lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1)))
+	heading.y = 0.0
+	heading = heading.normalized()
+	var axis := core.global_basis.x.normalized()
+	var actual_forward := -core.global_basis.z
+	actual_forward.y = 0.0
+	actual_forward = actual_forward.normalized()
+	# Positive W drives toward -Z. Wheel torque is opposed on the chassis.
+	var relative_rate := (wheel.angular_velocity - core.angular_velocity).dot(axis)
+	var target_rate := -throttle * MAX_WHEEL_RATE
+	if brake:
+		target_rate = 0.0
+	var motor := 0.0
+	if brake or absf(throttle) > 0.01:
+		motor = clampf((target_rate - relative_rate) * 6.0, -MAX_DRIVE_TORQUE, MAX_DRIVE_TORQUE)
+	last_drive_torque = motor
+	wheel.apply_torque(axis * motor)
+	core.apply_torque(-axis * motor)
+	# Bounded tilt/yaw assistance acts on the chassis only; the hinge transfers
+	# lateral constraint to the real wheel. No velocities/positions are assigned.
+	tilt = clampf(lean * 0.21 + steer * planar_speed * 0.022, -0.34, 0.34)
+	var target_up := Vector3.UP.rotated(heading, tilt).rotated(axis, -throttle * 0.045)
+	var tilt_error := core.global_basis.y.cross(target_up)
+	var tilt_rate := core.angular_velocity - Vector3.UP * core.angular_velocity.y
+	var balance_torque := (tilt_error * 150.0 - tilt_rate * 16.0) * assistance
+	core.apply_torque(balance_torque.limit_length(MAX_BALANCE_TORQUE))
+	var yaw_error := actual_forward.cross(heading).y
+	var yaw_motor := clampf(yaw_error * 145.0 - core.angular_velocity.y * 24.0, -MAX_STEER_TORQUE, MAX_STEER_TORQUE)
+	core.apply_torque(Vector3.UP * yaw_motor * (0.2 if not grounded else 1.0))
+	if grounded and hop:
+		charge = minf(1.0, charge + delta * 1.5)
+	if hop_was_held and not hop:
+		# Stylized contact actuator, not a resolved spring. No air-jump.
+		if grounded and charge > 0.02:
+			last_hop_impulse = lerpf(28.0, MAX_HOP_IMPULSE, charge)
+			core.apply_central_impulse(Vector3.UP * last_hop_impulse * (core.mass / (core.mass + wheel.mass)))
+			wheel.apply_central_impulse(Vector3.UP * last_hop_impulse * (wheel.mass / (core.mass + wheel.mass)))
+			hops += 1
+		charge = 0.0
+	if not grounded and not hop:
+		charge = 0.0
+	hop_was_held = hop
+	head.rotation.y = lerpf(head.rotation.y, -steer * 0.36, 0.09)
+	head.rotation.x = lerpf(head.rotation.x, charge * 0.22 - clampf(core.linear_velocity.y * 0.03, -0.2, 0.2), 0.10)
+	motion_sample.emit(get_motion_snapshot())
+
+func get_motion_snapshot() -> Dictionary:
+	if not is_instance_valid(core):
+		return {}
+	return {"tick": previous_tick, "position": core.global_position,
+		"velocity": core.linear_velocity, "speed": core.linear_velocity.length(),
+		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
+		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
+		"charge": charge, "power": last_drive_torque, "brake": brake,
+		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
+		"recoveries": recoveries, "active": is_active_player()}
+
+## Slot interface for the later inventory lane. This milestone does not detach
+## components or emit fictitious detachment receipts.
+func can_fit_part(_part_id: String, _mount_id: String) -> bool:
+	return false
