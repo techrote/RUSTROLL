@@ -50,7 +50,7 @@ func _run() -> void:
 	var robot: Node3D = s.robot
 	var salvage: Node3D = s.salvage
 	await _wait(100)
-	_check(get_nodes_in_group("rustroll_salvage").size()==1 and salvage.body.get_meta("part_id")==Store.ID, "one stable loose part")
+	_check(get_nodes_in_group("rustroll_salvage").size()==2 and salvage.body.get_meta("part_id")==Store.ID, "two stable loose parts, retained roller")
 	_check(not salvage.collect() and salvage.data.state=="loose", "remote collect refused")
 	var node_id: int = salvage.body.get_instance_id()
 	# Explicit local fixture approach: recovery puts the player several metres
@@ -67,7 +67,7 @@ func _run() -> void:
 	print("APPROACH ",robot.core.global_position," spare ",salvage.body.global_position)
 	_check(salvage.collect() and salvage.data.state=="carried" and not salvage.body.visible, "native motor approach permits nearby collect")
 	_check(salvage.body.get_instance_id()==node_id and salvage.body.freeze, "same physical body stowed")
-	_check(not salvage.collect() and get_nodes_in_group("rustroll_salvage").size()==1, "repeated pickup cannot duplicate")
+	_check(not salvage.collect() and get_nodes_in_group("rustroll_salvage").size()==2, "repeated pickup cannot duplicate")
 	# Real stationary obstruction at the attempted release position.
 	var block := StaticBody3D.new()
 	block.position = robot.core.global_position + robot.heading*1.30 + Vector3.UP*0.30
@@ -101,25 +101,27 @@ func _run() -> void:
 	salvage = s.salvage
 	robot = s.robot
 	var reopened_pose: Transform3D = salvage.body.global_transform
-	_check(reopened_pose.origin.distance_to(landed)<0.10 and absf(reopened_pose.basis.get_rotation_quaternion().dot(rotation))>0.99 and get_nodes_in_group("rustroll_salvage").size()==1, "reload reconstructs exactly one same ID at saved landing and orientation")
+	_check(reopened_pose.origin.distance_to(landed)<0.10 and absf(reopened_pose.basis.get_rotation_quaternion().dot(rotation))>0.99 and get_nodes_in_group("rustroll_salvage").size()==2, "reload reconstructs exact roster and same roller ID at saved landing and orientation")
 	await _wait(100)
 	# Physical impulse is a deliberately isolated recovery stress fixture:
 	# it ejects the actual loose body beyond the catch apron, not the actor.
-	salvage.body.apply_central_impulse(Vector3(36,8,0))
+	# East now contains the real freight shuttle/dock and catches the old
+	# horizontal impulse. Eject toward the actual open south edge instead.
+	salvage.body.apply_central_impulse(Vector3(0,8,36))
 	for i in 500:
 		await physics_frame
 		if salvage.data.state=="tray":
 			break
 	await _wait(80)
-	_check(salvage.data.state=="tray" and salvage.body.global_position.distance_to(Store.TRAY)<0.5 and get_nodes_in_group("rustroll_salvage").size()==1, "offworld body physically falls then returns to visible tray once")
+	_check(salvage.data.state=="tray" and salvage.body.global_position.distance_to(Store.TRAY)<0.5 and get_nodes_in_group("rustroll_salvage").size()==2, "offworld body physically falls then returns to visible tray once")
 	robot.spawn_at(Transform3D(Basis.IDENTITY,Vector3(Store.TRAY.x,0.95,Store.TRAY.z-0.8)))
 	await _wait(100)
-	_check(salvage.collect() and salvage.data.state=="carried" and get_nodes_in_group("rustroll_salvage").size()==1, "physical tray part reclaimable")
+	_check(salvage.collect() and salvage.data.state=="carried" and get_nodes_in_group("rustroll_salvage").size()==2, "physical tray part reclaimable")
 	_free_session(s)
 	await _wait(2)
 	s = _make_session(path)
 	salvage = s.salvage
-	_check(salvage.data.state=="carried" and salvage.body.freeze and not salvage.body.visible and not salvage.collect() and get_nodes_in_group("rustroll_salvage").size()==1, "carried reload has no duplicate world part")
+	_check(salvage.data.state=="carried" and salvage.body.freeze and not salvage.body.visible and not salvage.collect() and get_nodes_in_group("rustroll_salvage").size()==2, "carried reload has no duplicate world part")
 	_check(s.progress.data.balance==0 and not s.progress.data.summit_earned and s.progress.data.completed.is_empty(), "salvage cannot mint progression")
 	var invalid: Dictionary = salvage.data.duplicate(true)
 	invalid.rotation = [0,0,0,0]

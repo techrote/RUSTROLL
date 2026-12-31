@@ -1,56 +1,74 @@
 extends Node3D
-## One finite physical spare, a single runtime body and a single custody record.
-## G gathers a nearby stopped spare; H releases the same object. Neither action
-## involves a fitted robot component or changes the robot's intrinsic handling.
+## Two finite authored identities, one carry slot, two actual workshop bays.
+## No fitted-part or handling claims: mount transactions belong to robot lane.
 const Store = preload("res://save/salvage_store.gd")
 const PICK_REACH := 1.45
 const SHAPE_SIZE := Vector3(0.54, 0.34, 0.44)
+const SKID_SIZE := Vector3(0.68, 0.24, 0.42)
 var robot: Node3D
-var body: RigidBody3D
-var collider: CollisionShape3D
-var data: Dictionary
+var body: RigidBody3D # Original roller alias retained for old test harness.
+var data: Dictionary # Original roller record alias.
+var roster: Dictionary
+var bodies := {}
 var path: String
 var enabled := false
 var notice := ""
 var _checkpoint_ticks := 0
 
 func bind(owner_robot: Node3D, save_path: String) -> bool:
+	if enabled or not bodies.is_empty():
+		return false
 	robot = owner_robot
 	path = save_path
 	var result := Store.read(path)
 	if not result.ok:
 		notice = result.reason + "; original preserved. Salvage unavailable."
 		return false
-	data = result.data
-	_make_tray()
-	body = RigidBody3D.new()
-	body.name = Store.ID
-	body.add_to_group("rustroll_salvage")
-	body.set_meta("part_id", Store.ID)
-	body.mass = 1.8
-	body.collision_layer = 8
-	body.collision_mask = 1 | 2 | 4
-	body.continuous_cd = true
-	collider = CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = SHAPE_SIZE
-	collider.shape = shape
-	body.add_child(collider)
-	_box(body, SHAPE_SIZE, Vector3.ZERO, Color("#b47736"))
-	_box(body, Vector3(0.48,0.22,0.46), Vector3.ZERO, Color("#363b3d"))
-	_box(body, Vector3(0.16,0.35,0.46), Vector3.ZERO, Color("#d4ac57"))
-	add_child(body)
+	# Publish new or migrated roster exactly once before exposing any bodies.
+	if result.reason != "loaded" and Store.write(path, result.roster) != OK:
+		notice = "Custody initialization failed; stock not exposed."
+		return false
+	roster = result.roster
+	data = roster.parts[0]
+	for id in Store.IDS:
+		_make_bays(id)
+		var item := RigidBody3D.new()
+		item.name = id
+		item.add_to_group("rustroll_salvage")
+		item.set_meta("part_id", id)
+		item.mass = 1.8 if id == Store.ID else 1.2
+		item.continuous_cd = true
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = SHAPE_SIZE if id == Store.ID else SKID_SIZE
+		collider.shape = shape
+		collider.name = "Shape"
+		item.add_child(collider)
+		if id == Store.ID:
+			_box(item, SHAPE_SIZE, Vector3.ZERO, Color("#b47736"))
+			_box(item, Vector3(0.48,0.22,0.46), Vector3.ZERO, Color("#363b3d"))
+			_box(item, Vector3(0.16,0.35,0.46), Vector3.ZERO, Color("#d4ac57"))
+		else:
+			_box(item, SKID_SIZE, Vector3.ZERO, Color("#526e69"))
+			_box(item, Vector3(0.60,0.12,0.44), Vector3(0,-0.06,0), Color("#9fa995"))
+		add_child(item)
+		bodies[id] = item
+		_apply_record(id)
+	body = bodies[Store.ID]
 	enabled = true
-	if data.state == "carried":
-		_stow()
-	else:
-		body.global_transform = Store.pose(data)
-		body.linear_velocity = Store.vector(data.velocity)
-		body.angular_velocity = Store.vector(data.spin)
-		# Restore the same identity. An off-world save is sent to the visible
-		# tray on the next physics tick, never silently converted to inventory.
 	robot.recovery_started.connect(checkpoint)
 	return true
+
+func _part(id: String) -> Dictionary:
+	return roster.parts[Store.IDS.find(id)]
+
+func carried_id() -> String:
+	if not enabled:
+		return ""
+	for id in Store.IDS:
+		if _part(id).state == "carried":
+			return id
+	return ""
 
 func _box(parent: Node3D, size: Vector3, offset: Vector3, color: Color) -> void:
 	var mesh := BoxMesh.new()
@@ -64,13 +82,11 @@ func _box(parent: Node3D, size: Vector3, offset: Vector3, color: Color) -> void:
 	instance.position = offset
 	parent.add_child(instance)
 
-func _make_tray() -> void:
-	# The opening apron already supports the loose body; these actual low
-	# steel rims keep the offworld recovery point readable, outside the run.
+func _make_bays(id: String) -> void:
 	var tray := Node3D.new()
-	tray.name = "RecoveryTray"
+	tray.name = "RecoveryTray_" + id
 	add_child(tray)
-	tray.global_position = Store.TRAY - Vector3(0, 0.45, 0)
+	tray.global_position = Store.tray_slot(id) - Vector3(0,0.45,0)
 	_box(tray, Vector3(1.25,0.025,1.20), Vector3(0,0.015,0), Color("#c99a32"))
 	for side in [-1.0,1.0]:
 		var rim := StaticBody3D.new()
@@ -83,91 +99,133 @@ func _make_tray() -> void:
 		shape.size = Vector3(0.12,0.19,1.25)
 		col.shape = shape
 		rim.add_child(col)
-		_box(rim, shape.size, Vector3.ZERO, Color("#5b654b"))
+		_box(rim,shape.size,Vector3.ZERO,Color("#5b654b"))
+	var rack := Node3D.new()
+	rack.name = "WorkshopBay_" + id
+	add_child(rack)
+	rack.global_position = Store.workshop_slot(id) - Vector3(0,0.28,0)
+	_box(rack,Vector3(1.2,0.10,1.1),Vector3(0,0.05,0),Color("#4e726c"))
+	for side in [-1.0,1.0]:
+		_box(rack,Vector3(0.08,0.16,1.1),Vector3(side*0.54,0.12,0),Color("#b9cb9c"))
 
 func _write(next: Dictionary) -> bool:
-	var err := Store.write(path, next)
+	var err := Store.write(path,next)
 	if err != OK:
 		notice = "Custody write failed (%d); item not transacted." % err
 		return false
-	data = next
+	roster = next
+	data = roster.parts[0]
 	notice = ""
 	return true
 
-func _stow() -> void:
-	body.freeze = true
-	body.collision_layer = 0
-	body.collision_mask = 0
-	body.visible = false
-	body.linear_velocity = Vector3.ZERO
-	body.angular_velocity = Vector3.ZERO
+func _snapshot() -> Dictionary:
+	var next := roster.duplicate(true)
+	for id in Store.IDS:
+		var rec := _part(id)
+		if rec.state in ["loose","tray"]:
+			var item: RigidBody3D = bodies[id]
+			next.parts[Store.IDS.find(id)] = Store.record(rec.state,item.global_transform,rec.condition,item.linear_velocity,item.angular_velocity,id)
+	return next
 
-func _unstow(pose: Transform3D, velocity: Vector3, spin: Vector3) -> void:
-	body.global_transform = pose
-	body.visible = true
-	body.collision_layer = 8
-	body.collision_mask = 1 | 2 | 4
-	body.freeze = false
-	body.linear_velocity = velocity
-	body.angular_velocity = spin
-	body.sleeping = false
+func _transfer(id: String, state: String, pose: Transform3D, velocity := Vector3.ZERO) -> bool:
+	var next := _snapshot()
+	next.parts[Store.IDS.find(id)] = Store.record(state,pose,_part(id).condition,velocity,Vector3.ZERO,id)
+	if not _write(next):
+		return false
+	_apply_record(id)
+	return true
 
-func _near() -> bool:
-	if not enabled or data.state == "carried" or not robot.is_active_player() or robot.core.global_position.distance_to(body.global_position) > PICK_REACH:
+func _apply_record(id: String) -> void:
+	var item: RigidBody3D = bodies[id]
+	var rec := _part(id)
+	item.global_transform = Store.pose(rec)
+	item.visible = rec.state != "carried"
+	item.freeze = rec.state in ["carried","stored"]
+	item.collision_layer = 0 if rec.state == "carried" else 8
+	item.collision_mask = 0 if rec.state == "carried" else 1|2|4|8
+	item.linear_velocity = Store.vector(rec.velocity)
+	item.angular_velocity = Store.vector(rec.spin)
+	item.sleeping = false
+
+func _near(id: String) -> bool:
+	if not enabled or not bodies.has(id) or _part(id).state == "carried" or not robot.is_active_player():
 		return false
-	if robot.core.linear_velocity.length() > 2.0 or body.linear_velocity.length() > 1.5:
+	var item: RigidBody3D = bodies[id]
+	if robot.core.global_position.distance_to(item.global_position) > PICK_REACH or robot.core.linear_velocity.length() > 2.0 or item.linear_velocity.length() > 1.5:
 		return false
-	var ray := PhysicsRayQueryParameters3D.create(robot.core.global_position, body.global_position, 1)
+	var ray := PhysicsRayQueryParameters3D.create(robot.core.global_position,item.global_position,1)
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
-## Explicit normal game interaction; the same live body is stowed, never replaced.
-func collect() -> bool:
-	if not _near():
+func collect(id := "") -> bool:
+	if not enabled or not carried_id().is_empty():
 		return false
-	var next := Store.record("carried", body.global_transform, data.condition)
-	if not _write(next):
+	var chosen: String = id
+	if chosen.is_empty():
+		var best := INF
+		for candidate in Store.IDS:
+			if _near(candidate):
+				var dist: float = robot.core.global_position.distance_to(bodies[candidate].global_position)
+				if dist < best:
+					best = dist
+					chosen = candidate
+	if not _near(chosen):
 		return false
-	_stow()
-	return true
+	return _transfer(chosen,"carried",bodies[chosen].global_transform)
+
+func _clear(id: String, pose: Transform3D) -> bool:
+	var item: RigidBody3D = bodies[id]
+	var check := PhysicsShapeQueryParameters3D.new()
+	check.shape = item.get_node("Shape").shape
+	check.transform = pose
+	check.collision_mask = 1|2|4|8
+	check.exclude = [item.get_rid()]
+	check.margin = 0.03
+	return get_world_3d().direct_space_state.intersect_shape(check,1).is_empty()
 
 func release_spare() -> bool:
-	if not enabled or data.state != "carried" or not robot.is_active_player():
+	var id := carried_id()
+	if id.is_empty() or not robot.is_active_player():
 		return false
 	var forward: Vector3 = robot.heading
-	var origin: Vector3 = robot.core.global_position + forward * 1.30 + Vector3.UP * 0.30
-	var pose := Transform3D(Basis.IDENTITY, origin)
-	var check := PhysicsShapeQueryParameters3D.new()
-	check.shape = collider.shape
-	check.transform = pose
-	check.collision_mask = 1 | 2 | 4
-	check.margin = 0.03
-	if not get_world_3d().direct_space_state.intersect_shape(check, 1).is_empty():
+	var pose := Transform3D(Basis.IDENTITY,robot.core.global_position + forward*1.30 + Vector3.UP*0.30)
+	if not _clear(id,pose):
 		notice = "Release blocked; choose clear space."
 		return false
-	var velocity: Vector3 = robot.core.linear_velocity
-	var next := Store.record("loose", pose, data.condition, velocity)
-	if not _write(next):
+	return _transfer(id,"loose",pose,robot.core.linear_velocity)
+
+## Genuine parked custody in a marked bay, not fitting or altering the robot.
+func store_at_workshop() -> bool:
+	var id := carried_id()
+	if id.is_empty() or not robot.is_active_player() or robot.core.linear_velocity.length() > 2.0:
 		return false
-	_unstow(pose, velocity, Vector3.ZERO)
-	return true
+	var slot := Store.workshop_slot(id)
+	if robot.core.global_position.distance_to(slot) > PICK_REACH or not get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(robot.core.global_position,slot,1)).is_empty():
+		notice = "Approach matching workshop bay at walking pace."
+		return false
+	var pose := Transform3D(Basis.IDENTITY,slot)
+	if not _clear(id,pose):
+		notice = "Workshop bay blocked."
+		return false
+	return _transfer(id,"stored",pose)
 
 func checkpoint() -> void:
-	if not enabled or not is_instance_valid(body) or data.state == "carried":
+	if not enabled:
 		return
-	var next := Store.record(data.state, body.global_transform, data.condition, body.linear_velocity, body.angular_velocity)
-	# Avoid creating a save each physics tick, but flush real changes on recovery.
-	if next != data:
+	var next := _snapshot()
+	if next != roster:
 		_write(next)
 
 func _physics_process(_delta: float) -> void:
-	if not enabled or data.state == "carried":
+	if not enabled:
 		return
-	if body.global_position.y < -12.0 or absf(body.global_position.x) > 80.0 or absf(body.global_position.z) > 200.0:
-		var pose := Transform3D(Basis.IDENTITY, Store.TRAY)
-		if _write(Store.record("tray", pose, data.condition)):
-			_unstow(pose, Vector3.ZERO, Vector3.ZERO)
-			notice = "Offworld spare returned to marked recovery tray."
-		return
+	for id in Store.IDS:
+		if _part(id).state in ["stored","carried"]:
+			continue
+		var item: RigidBody3D = bodies[id]
+		if item.global_position.y < -12.0 or absf(item.global_position.x) > 80.0 or absf(item.global_position.z) > 200.0:
+			var pose := Transform3D(Basis.IDENTITY,Store.tray_slot(id))
+			if _clear(id,pose) and _transfer(id,"tray",pose):
+				notice = "Offworld part returned to its marked recovery tray."
 	_checkpoint_ticks += 1
 	if _checkpoint_ticks >= 60:
 		_checkpoint_ticks = 0
@@ -175,9 +233,7 @@ func _physics_process(_delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_G and collect():
-			get_viewport().set_input_as_handled()
-		elif event.physical_keycode == KEY_H and release_spare():
+		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()):
 			get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
@@ -187,7 +243,12 @@ func _notification(what: int) -> void:
 func display_text() -> String:
 	if not enabled:
 		return notice
-	if data.state == "carried":
-		return "Spare roller • carried · H release · condition %.0f%%%s" % [data.condition*100.0, ("\n"+notice) if not notice.is_empty() else ""]
-	var distance: float = body.global_position.distance_to(robot.core.global_position)
-	return "Spare roller • %s · %.1f m · condition %.0f%%%s%s" % [data.state, distance, data.condition*100.0, (" · G collect" if robot.core.linear_velocity.length() <= 2.0 and body.linear_velocity.length() <= 1.5 else " · slow down to collect") if distance <= PICK_REACH else "", ("\n"+notice) if not notice.is_empty() else ""]
+	var lines: Array[String] = []
+	for id in Store.IDS:
+		var rec := _part(id)
+		var name_text := "Roller" if id == Store.ID else "Skid"
+		var detail := "H release · J matching bay" if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		lines.append("%s • %s · %.0f%% · %s" % [name_text,rec.state,rec.condition*100.0,detail])
+	if not notice.is_empty():
+		lines.append(notice)
+	return "\n".join(lines)
