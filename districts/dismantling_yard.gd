@@ -267,6 +267,7 @@ func _build() -> void:
 		add_child(light)
 
 	_build_crane_graveyard()
+	_build_rustwash_drain()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -311,3 +312,48 @@ func _build_crane_graveyard() -> void:
 		_box(self,Vector3(x,1.65,-87.5),Vector3(0.42,0.24,0.4),"amber")
 	_marker("yard_crane_control", "station", Vector3(25,1.35,-87.5),Vector3(4.5,2.4,2.0))
 	_marker("yard_crane_rack", "station", Vector3(25,2.45,-45),Vector3(4.5,2.4,2.0))
+
+func _build_rustwash_drain() -> void:
+	# An optional physical loop from the east Crane Rack. The raised spillway
+	# gives a distinct hop line while the grated chute stays navigable on wheels.
+	# The branch is a practice route, not a forged third score ledger entry.
+	_deck("rustwash_spur", Vector3(28.7,1.45,-49.5), Vector3(40,2.7,-49.5), 4.8, "rust")
+	_deck("rustwash_perch_link", Vector3(40,2.7,-49.5), Vector3(51,2.7,-49.5), 6.2, "deck")
+	_deck("rustwash_perch", Vector3(46,2.7,-53), Vector3(46,2.7,-43.5), 12.0, "deck")
+	_deck("rustwash_grate_chute", Vector3(43.5,2.7,-43.5), Vector3(43.5,1.6,-30), 6.1, "grate")
+	# A 0.4m raised sill is optional, not an invisible rail lock or script.
+	_deck("rustwash_hop_sill", Vector3(49,3.1,-43.5), Vector3(49,3.1,-38), 4.0, "rust")
+	_deck("rustwash_high_chute", Vector3(49,3.1,-38), Vector3(49,1.6,-30), 4.0, "rust")
+	_deck("rustwash_transfer", Vector3(46,1.6,-30), Vector3(46,1.6,-24), 12.0, "deck")
+	_deck("rustwash_lower_chute", Vector3(46,1.6,-24), Vector3(46,0,-8), 14.0, "grate")
+	_deck("rustwash_turn", Vector3(46,0,-8), Vector3(46,0,8), 14.0, "deck")
+	_deck("rustwash_home_link", Vector3(46,0,4), Vector3(28.7,0,4), 8.0, "deck")
+	# A real low catch shelf alongside the two upper chutes; not a scored exit.
+	_deck("rustwash_catch", Vector3(46,-1.7,-44), Vector3(46,-1.7,-20), 15.0, "iron",false)
+	_deck("rustwash_catch_escape", Vector3(52,-1.7,-20), Vector3(52,0,-6), 4.0, "deck",false)
+	_deck("rustwash_catch_link", Vector3(52,0,-6), Vector3(49,0,-6), 4.0, "deck",false)
+	for z in [-40.0,-33.0,-22.0,-11.0]:
+		var y := 1.6 if z < -24.0 else 0.6
+		# Solid channel edge on the west of the grate; east catch remains open.
+		_solid("rustwash_guide",Transform3D(Basis.IDENTITY,Vector3(40.85 if z < -24 else 39.2,y+0.52,z)),Vector3(0.35,1.0,3.0),"rust")
+		_box(self,Vector3(39.5,y+1.8,z),Vector3(1.6,6.2,0.6),"iron")
+		_box(self,Vector3(52.7,y+1.8,z),Vector3(1.1,6.2,0.6),"iron")
+		_box(self,Vector3(46,y+5.0,z),Vector3(13.4,0.55,0.65),"iron")
+		_box(self,Vector3(43.5,y+4.64,z),Vector3(2.8,0.18,0.42),"green")
+		_box(self,Vector3(49,y+4.64,z),Vector3(1.5,0.18,0.42),"amber")
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color("#a0bda6") if z < -25.0 else Color("#d7ae82")
+		lamp.light_energy = 1.25
+		lamp.omni_range = 10.0
+		lamp.position = Vector3(46,y+4.5,z)
+		add_child(lamp)
+	# Contrasting stripes on actual surfaces: amber for raised skill line,
+	# green for lower through-flow. Tank/drum forms sit outside the road.
+	for x in [43.5,49.0]:
+		for z in [-47.0,-45.0]:
+			_box(self,Vector3(x,2.724,z),Vector3(2.5,0.03,0.18),"green" if x<45.0 else "amber")
+	_drum(Vector3(54.6,0,-30),1.6,6.0)
+	_drum(Vector3(54.6,0,-38),1.6,5.3)
+	_marker("yard_rustwash_perch","station",Vector3(46,3.7,-49.5),Vector3(11,2.3,2.0))
+	_marker("yard_rustwash_transfer","station",Vector3(46,2.6,-27),Vector3(11,2.5,2.0))
+	_marker("yard_rustwash_turn","station",Vector3(46,1.0,-2),Vector3(10,2.4,2.0))
