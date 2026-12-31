@@ -159,6 +159,22 @@ func _build() -> void:
 	_deck("rest_b", Vector3(0, 2.4, -35), Vector3(0, 2.4, -40), 8, "deck")
 	_deck("climb_c", Vector3(0, 2.4, -40), Vector3(0, 3.15, -49), 7, "grate")
 	_deck("summit", Vector3(0, 3.15, -49), Vector3(0, 3.15, -60), 21, "deck")
+	# The outer foundry bypass leaves the first landing, winds around the drums,
+	# and rejoins the summit from the west. Flat turn pads overlap adjoining
+	# deck ends; their top surfaces are collidable, not marker-driven movement.
+	_deck("foundry_spur", Vector3(-2.5, 1.15, -19), Vector3(-12.3, 1.65, -28), 4.8, "rust")
+	_deck("foundry_lower_turn", Vector3(-13.1, 1.65, -27.8), Vector3(-13.1, 1.65, -31.0), 6.9, "deck")
+	_deck("foundry_grate", Vector3(-13.1, 1.65, -31.0), Vector3(-13.1, 3.15, -44.0), 6.5, "grate")
+	_deck("foundry_upper_turn", Vector3(-13.1, 3.15, -43.9), Vector3(-13.1, 3.15, -49.8), 6.9, "deck")
+	_deck("foundry_return", Vector3(-12.3, 3.15, -47), Vector3(-5.8, 3.15, -52), 4.8, "rust")
+	# Outer low catch and reverse-grade access to the existing catch apron.
+	_deck("foundry_catch", Vector3(-14.7, -1.9, -16), Vector3(-14.7, -1.9, -48), 5.4, "iron", false)
+	_deck("foundry_catch_link", Vector3(-14.7, -1.9, -15), Vector3(-9.0, -1.9, -15), 5.0, "deck", false)
+	_solid("foundry_catch_curb", Transform3D(Basis.IDENTITY, Vector3(-17.3,-1.45,-32)), Vector3(0.3,0.9,32), "rust")
+	for z in [-23.0, -33.0, -38.0, -46.0]:
+		_box(self, Vector3(-15.1, 0.0, z), Vector3(0.5, 4.0, 0.54), "iron")
+		_box(self, Vector3(-15.1, 2.0, z), Vector3(0.6, 0.4, 2.8), "rust")
+	_marker("yard_foundry_turn", "station", Vector3(-12.3, 2.4, -32.0), Vector3(4.5, 2.4, 2.0))
 	# Dedicated east-side freight shuttle, outside old climb and chutes.
 	# West-facing boarding mouths connect the opening and summit landings.
 	_deck("freight_lower_dock", Vector3(3.0, 0, -5), Vector3(10.5, 0, -5), 6.0, "deck")
@@ -191,7 +207,7 @@ func _build() -> void:
 	_deck("catch_return", Vector3(8.5, -1.9, -13), Vector3(8.5, 0, 8), 5.0, "deck")
 	_deck("catch_connect", Vector3(8.5, 0, 8), Vector3(4.0, 0, 8), 4.0, "deck")
 	# Low actual curbs on catch shelf, not an invisible barrier or deletion volume.
-	_solid("catch_west_wall", Transform3D(Basis.IDENTITY, Vector3(-12, -1.45, -64)), Vector3(0.3, 0.9, 102), "rust")
+	_solid("catch_west_wall", Transform3D(Basis.IDENTITY, Vector3(-12, -1.45, -66.5)), Vector3(0.3, 0.9, 97), "rust")
 	_solid("catch_east_wall", Transform3D(Basis.IDENTITY, Vector3(12, -1.45, -64)), Vector3(0.3, 0.9, 102), "rust")
 	_marker("yard_entry", "entry", Vector3(0, 1.0, -2), Vector3(6, 2.4, 1.5))
 	_marker("yard_rest_a", "station", Vector3(0, 2.15, -19), Vector3(5.0, 2.4, 3))
