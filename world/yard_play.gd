@@ -58,4 +58,4 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if is_instance_valid(robot):
 		var s: Dictionary = robot.get_motion_snapshot()
-		status.text = "%s | Dismantling Yard\nWASD drive • Q/E lean • Space charge hop • Shift brake • R recover\n%.2f m/s | Last physical marker: %s\nClimb, choose chute, finish to bank. R forfeits a run; no grind yet." % ["Rapier verified" if backend.verified_rapier else "REFERENCE ONLY — NOT RAPIER", s.speed, last_marker]
+		status.text = "%s | Dismantling Yard\nWASD drive • Q/E lean • Space charge hop • C slide • Shift brake • R recover\n%.2f m/s | %s | Last physical marker: %s\nClimb, choose chute, finish to bank. R forfeits a run; slide on contact, no rail grind yet." % ["Rapier verified" if backend.verified_rapier else "REFERENCE ONLY — NOT RAPIER", s.speed, ("slide" if s.sliding else "grip"), last_marker]

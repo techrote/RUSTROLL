@@ -14,6 +14,10 @@ const MAX_DRIVE_TORQUE := 40.0
 const MAX_STEER_TORQUE := 110.0
 const MAX_BALANCE_TORQUE := 190.0
 const MAX_HOP_IMPULSE := 80.0
+const ROLL_GRIP := 0.78
+const SLIDE_GRIP := 0.085
+const SLIDE_ENTRY_SPEED := 1.6
+const SLIDE_EXIT_SPEED := 0.9
 var core: RigidBody3D
 var wheel: RigidBody3D
 var axle: HingeJoint3D
@@ -24,6 +28,9 @@ var grounded := false
 var charge := 0.0
 var hop_was_held := false
 var brake := false
+var sliding := false
+var command_slide := false
+var tyre_material: PhysicsMaterial
 var tilt := 0.0
 var assistance := 1.0
 var recover_pending := false
@@ -133,10 +140,10 @@ func _build() -> void:
 	wheel.max_contacts_reported = 8
 	wheel.collision_layer = 4
 	wheel.collision_mask = 1
-	var grip := PhysicsMaterial.new()
-	grip.friction = 0.78
-	grip.bounce = 0.01
-	wheel.physics_material_override = grip
+	tyre_material = PhysicsMaterial.new()
+	tyre_material.friction = ROLL_GRIP
+	tyre_material.bounce = 0.01
+	wheel.physics_material_override = tyre_material
 	add_child(wheel)
 	var tyre_shape := CylinderShape3D.new()
 	tyre_shape.radius = RADIUS
@@ -176,6 +183,18 @@ func set_drive_input(throttle: float, steer: float, lean: float, hop: bool, brak
 	command_hop = hop
 	command_brake = braking
 
+## Separate optional adapter; existing five-argument drive callers remain valid.
+## Sliding is a native tyre contact mode, not a position/velocity correction.
+func set_slide_input(held: bool) -> void:
+	command_slide = held
+
+func _set_sliding(value: bool) -> void:
+	if sliding == value:
+		return
+	sliding = value
+	if is_instance_valid(tyre_material):
+		tyre_material.friction = SLIDE_GRIP if sliding else ROLL_GRIP
+
 func release_drive_input() -> void:
 	manual_input = false
 	command_throttle = 0.0
@@ -183,6 +202,7 @@ func release_drive_input() -> void:
 	command_lean = 0.0
 	command_hop = false
 	command_brake = false
+	command_slide = false
 
 func set_assist_profile(value: float) -> void:
 	assistance = clampf(value, 0.0, 1.0)
@@ -196,6 +216,8 @@ func spawn_at(pose: Transform3D) -> void:
 	if recover_pending:
 		return
 	recover_pending = true
+	_set_sliding(false)
+	command_slide = false
 	recovery_started.emit()
 	call_deferred("_finish_recovery", pose)
 
@@ -234,6 +256,11 @@ func _physics_process(delta: float) -> void:
 		spawn_at(spawn_pose)
 		return
 	var planar_speed := Vector2(core.linear_velocity.x, core.linear_velocity.z).length()
+	# The hysteresis prevents contact/grip oscillation at the engagement edge.
+	# Brake wins; a held key cannot keep reduced friction through air or a bail.
+	var slide_held := command_slide if manual_input else Input.is_action_pressed("slide")
+	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
+	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
 	heading = heading.rotated(Vector3.UP, -steer * delta * lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1)))
 	heading.y = 0.0
 	heading = heading.normalized()
@@ -288,6 +315,7 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
+		"sliding": sliding, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"recoveries": recoveries, "active": is_active_player()}
 

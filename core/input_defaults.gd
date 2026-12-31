@@ -3,7 +3,7 @@ static func install() -> void:
 	var keys := {"roll_forward": [KEY_W, KEY_UP], "roll_back": [KEY_S, KEY_DOWN],
 		"roll_left": [KEY_A, KEY_LEFT], "roll_right": [KEY_D, KEY_RIGHT],
 		"lean_left": [KEY_Q], "lean_right": [KEY_E], "hop": [KEY_SPACE],
-		"brake": [KEY_SHIFT], "recover": [KEY_R]}
+		"brake": [KEY_SHIFT], "slide": [KEY_C], "recover": [KEY_R]}
 	for action: String in keys:
 		if InputMap.has_action(action):
 			continue
