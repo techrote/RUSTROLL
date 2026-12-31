@@ -39,6 +39,8 @@ const GRIND_GRIP := 0.035
 const GRIND_ENTRY_ALIGNMENT := 0.85
 const GRIND_EXIT_ALIGNMENT := 0.68
 const GRIND_GUIDE_LIMIT := 65.0
+const GRIND_EXIT_LEAN := 0.70
+const GRIND_EXIT_FORCE := 62.0
 var core: RigidBody3D
 var wheel: RigidBody3D
 var axle: HingeJoint3D
@@ -53,6 +55,7 @@ var sliding := false
 var grinding := false
 var grind_surface := ""
 var grind_guide_force := 0.0
+var grind_exit_force := 0.0
 var command_slide := false
 var tyre_material: PhysicsMaterial
 var tilt := 0.0
@@ -288,8 +291,9 @@ func _clear_grind() -> void:
 	grinding = false
 	grind_surface = ""
 	grind_guide_force = 0.0
+	grind_exit_force = 0.0
 
-func _update_grind(ground_hit: Dictionary) -> void:
+func _update_grind(ground_hit: Dictionary, lean_command: float) -> void:
 	# Both a downward top-face ray AND an actual native wheel contact on
 	# the very same rail are required. Nearby rails and side scrapes do not
 	# count. Alignment uses measured velocity, not the requested heading.
@@ -321,8 +325,15 @@ func _update_grind(ground_hit: Dictionary) -> void:
 	# no along-rail or upward component; it cannot carry over a gap.
 	var offset := (wheel.global_position - surface.global_position).dot(across)
 	var scalar := clampf(-offset * 125.0 - v.dot(across) * 26.0, -GRIND_GUIDE_LIMIT, GRIND_GUIDE_LIMIT) * assistance
-	grind_guide_force = scalar
-	wheel.apply_central_force(across * scalar)
+	# Deliberate full lean while holding grind overrides auto-centering.
+	# Its lateral actuator is bounded and only available on a real rail.
+	# In particular reverse riding follows the actual rider's right vector,
+	# not the rail authoring orientation. Low lean keeps ordinary guidance.
+	var exit_weight := clampf((absf(lean_command) - GRIND_EXIT_LEAN) / (1.0 - GRIND_EXIT_LEAN), 0.0, 1.0)
+	var rider_right := core.global_basis.x.normalized().dot(across)
+	grind_exit_force = signf(lean_command) * rider_right * exit_weight * GRIND_EXIT_FORCE
+	grind_guide_force = scalar * (1.0 - exit_weight)
+	wheel.apply_central_force(across * (grind_guide_force + grind_exit_force))
 	_update_grip()
 
 func release_drive_input() -> void:
@@ -413,7 +424,7 @@ func _physics_process(delta: float) -> void:
 	var slide_held := command_slide if manual_input else Input.is_action_pressed("slide")
 	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
 	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
-	_update_grind(ground_hit)
+	_update_grind(ground_hit, lean)
 	heading = heading.rotated(Vector3.UP, -steer * delta * lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1)))
 	heading.y = 0.0
 	heading = heading.normalized()
@@ -515,7 +526,7 @@ func get_motion_snapshot() -> Dictionary:
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
 		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
-		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
+		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
 		"air_pitch_torque": last_air_pitch_torque,
