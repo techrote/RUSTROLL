@@ -20,6 +20,10 @@ const MAX_HOP_IMPULSE := 145.0
 const HOP_FULL_SPEED := 3.65
 const HOP_SHORT_SPEED := 0.82
 const HOP_NORMAL_BLEND := 0.35
+# Midair only pitch trim via axle reaction: bounded torque exchange, not
+# pose correction; normal pitch balancing resumes on release or contact.
+const AIR_PITCH_LIMIT := 0.36
+const AIR_PITCH_TORQUE := 65.0
 const ROLL_GRIP := 0.78
 const SLIDE_GRIP := 0.085
 const SLIDE_ENTRY_SPEED := 1.6
@@ -69,6 +73,8 @@ var recoveries := 0
 const SKID_DEPLOY_OFFSET := Vector3(0, -0.55, 0.86)
 const SKID_SWEEP_STEPS := 16
 var command_skid := false
+var command_air_pitch := 0.0
+var last_air_pitch_torque := 0.0
 var skid_deployed := false
 var skid_blocked := false
 var skid_shape: CollisionShape3D
@@ -224,6 +230,9 @@ func set_slide_input(held: bool) -> void:
 func set_skid_input(held: bool) -> void:
 	command_skid = held
 
+func set_air_pitch_input(value: float) -> void:
+	command_air_pitch = clampf(value, -1.0, 1.0)
+
 func _position_skid(offset: Vector3) -> void:
 	var mount := Transform3D(Basis.IDENTITY, offset)
 	for i in mounted_nodes.size():
@@ -312,6 +321,7 @@ func release_drive_input() -> void:
 	command_brake = false
 	command_slide = false
 	command_skid = false
+	command_air_pitch = 0.0
 
 func set_assist_profile(value: float) -> void:
 	assistance = clampf(value, 0.0, 1.0)
@@ -328,6 +338,8 @@ func spawn_at(pose: Transform3D) -> void:
 	_set_sliding(false)
 	command_slide = false
 	command_skid = false
+	command_air_pitch = 0.0
+	last_air_pitch_torque = 0.0
 	if is_instance_valid(skid_shape):
 		_position_skid(SalvageStore.SKID_MOUNT_OFFSET)
 		skid_deployed = false
@@ -404,6 +416,17 @@ func _physics_process(delta: float) -> void:
 	var tilt_error := core.global_basis.y.cross(target_up)
 	var tilt_rate := core.angular_velocity - Vector3.UP * core.angular_velocity.y
 	var balance_torque := (tilt_error * 150.0 - tilt_rate * 16.0) * assistance
+	last_air_pitch_torque = 0.0
+	var pitch_command := command_air_pitch if manual_input else Input.get_action_strength("air_pitch_up") - Input.get_action_strength("air_pitch_down")
+	# Require complete native wheel/core separation: a wheel against a wall
+	# or a deployed shoe touching a rail must not receive an airborne assist.
+	if absf(pitch_command) > 0.01 and not grounded and wheel.get_contact_count() == 0 and core.get_contact_count() == 0:
+		var desired_up := target_up.rotated(axis, pitch_command * AIR_PITCH_LIMIT)
+		var pitch_error := core.global_basis.y.cross(desired_up).dot(axis)
+		last_air_pitch_torque = clampf(pitch_error * 210.0 - core.angular_velocity.dot(axis) * 14.0, -AIR_PITCH_TORQUE, AIR_PITCH_TORQUE)
+		balance_torque -= axis * balance_torque.dot(axis)
+		core.apply_torque(axis * last_air_pitch_torque)
+		wheel.apply_torque(-axis * last_air_pitch_torque)
 	core.apply_torque(balance_torque.limit_length(MAX_BALANCE_TORQUE))
 	var yaw_error := actual_forward.cross(heading).y
 	var yaw_motor := clampf(yaw_error * 145.0 - core.angular_velocity.y * 24.0, -MAX_STEER_TORQUE, MAX_STEER_TORQUE)
@@ -450,6 +473,7 @@ func get_motion_snapshot() -> Dictionary:
 		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
+		"air_pitch_torque": last_air_pitch_torque,
 		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid),
 		"skid_deployed": skid_deployed, "skid_blocked": skid_blocked,
 		"skid_contact": skid_deployed and is_instance_valid(skid_shape) and core.has_shape_contact(skid_shape)}
