@@ -3,6 +3,7 @@ extends Node3D
 ## No position driving, teleports, scoring, or simulated grind claims.
 const Marker = preload("res://world/route_marker.gd")
 const FreightLift = preload("res://machinery/freight_lift.gd")
+const CraneBridge = preload("res://machinery/crane_bridge.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -10,6 +11,7 @@ var markers: Dictionary = {}
 var surfaces: Dictionary = {}
 var palette: Dictionary = {}
 var freight_lift: AnimatableBody3D
+var crane_bridge: AnimatableBody3D
 
 func _ready() -> void:
 	_make_palette()
@@ -21,6 +23,7 @@ func bind_player(core: RigidBody3D) -> void:
 
 func bind_shortcut(robot: Node3D, progression: Node) -> void:
 	freight_lift.bind_session(robot, progression)
+	crane_bridge.bind_session(robot, progression)
 
 func _mat(color: Color, metal: float, glow: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -262,3 +265,49 @@ func _build() -> void:
 		light.omni_range = 12
 		light.position = Vector3(0, 8.2, z)
 		add_child(light)
+
+	_build_crane_graveyard()
+
+func _build_crane_graveyard() -> void:
+	# Alternate east return: a suspended scrapyard of crane gantries and a
+	# visibly incomplete bridge. Existing west gallery remains the free route.
+	_deck("crane_finish_link", Vector3(7,0,-110), Vector3(25,0,-110), 9, "deck")
+	_deck("crane_south_turn", Vector3(25,0,-114), Vector3(25,0,-102), 10, "deck")
+	_deck("crane_lower_rise", Vector3(25,0,-102), Vector3(25,0.35,-89), 8, "rust")
+	_deck("crane_control", Vector3(25,0.35,-89), Vector3(25,0.35,-83), 8, "deck")
+	# 10m open gap: only the actual rotating 10.4m deck can close it.
+	crane_bridge = CraneBridge.new()
+	crane_bridge.name = "CraneSwingGantry"
+	crane_bridge.transform = Transform3D(Basis(Vector3.UP,PI*0.5), CraneBridge.CENTRE)
+	add_child(crane_bridge)
+	_deck("crane_receive", Vector3(25,0.35,-73), Vector3(25,0.35,-67), 8, "deck")
+	_deck("crane_rack_rise", Vector3(25,0.35,-67), Vector3(25,1.45,-52), 8, "grate")
+	_deck("crane_rack", Vector3(25,1.45,-52), Vector3(25,1.45,-37), 8, "rust")
+	_deck("crane_rack_fall", Vector3(25,1.45,-37), Vector3(25,0,-18), 8, "grate")
+	_deck("crane_home_turn", Vector3(25,0,-18), Vector3(25,0,8), 10, "deck")
+	_deck("crane_home_link", Vector3(25,0,4), Vector3(4.45,0,4), 8, "deck")
+	# Catch deck and ramps below open gantry; actual recovery surface, not deletion.
+	_deck("crane_gap_catch", Vector3(25,-1.75,-89), Vector3(25,-1.75,-67), 12, "iron",false)
+	_deck("crane_gap_escape", Vector3(30,-1.75,-67), Vector3(30,1.45,-52), 3.5, "rust",false)
+	_deck("crane_gap_escape_link", Vector3(30,1.45,-52), Vector3(28,1.45,-52), 3.5, "deck",false)
+	# Solid rack/buffer silhouettes deliberately outside swing envelope and wheel lane.
+	for z in [-105.0,-57.0,-45.0,-30.0,-12.0]:
+		var y := 1.45 if z>=-52 and z<=-37 else (0.6 if z>=-37 and z<-18 else 0.0)
+		for x in [21.4,28.6]:
+			_solid("crane_rack_buffer", Transform3D(Basis.IDENTITY,Vector3(x,y+0.72,z)),Vector3(0.58,1.44,3.0),"rust")
+			_box(self, Vector3(x,y+3.6,z), Vector3(0.44,7.2,0.55),"iron")
+		_box(self, Vector3(25,y+6.8,z),Vector3(8.1,0.65,0.65),"iron")
+		_box(self, Vector3(25,y+6.45,z),Vector3(2.3,0.19,0.42),"amber")
+		var light := OmniLight3D.new()
+		light.light_color = Color("#ded49c") if z<-45 else Color("#adc4a2")
+		light.omni_range = 8.0
+		light.light_energy = 1.0
+		light.position = Vector3(25,y+6.1,z)
+		add_child(light)
+	# Lower support pivot and paired clearance flags at the approach.
+	_box(self,Vector3(25,-1.00,-78),Vector3(1.05,1.7,1.05),"rust")
+	for x in [21.8,28.2]:
+		_solid("crane_stop_post", Transform3D(Basis.IDENTITY,Vector3(x,0.9,-87.5)),Vector3(0.26,1.1,0.54),"iron")
+		_box(self,Vector3(x,1.65,-87.5),Vector3(0.42,0.24,0.4),"amber")
+	_marker("yard_crane_control", "station", Vector3(25,1.35,-87.5),Vector3(4.5,2.4,2.0))
+	_marker("yard_crane_rack", "station", Vector3(25,2.45,-45),Vector3(4.5,2.4,2.0))
