@@ -431,7 +431,8 @@ func _build_sorting_turntable() -> void:
 	_deck("turntable_service_pad",Vector3(12,.05,40),Vector3(12,.05,32),7.0,"grate")
 	_deck("turntable_return",Vector3(12,.05,32),Vector3(12,0,27),6.0,"rust")
 	_deck("turntable_return_link",Vector3(12,0,27),Vector3(3.8,0,27),5.4,"deck")
-	for z in [34.2,39.2]:
+	# Retain the physical edge buffers but open the return portal.
+	for z in [32.9,40.5]:
 		_solid("turntable_buffer",Transform3D(Basis.IDENTITY,Vector3(14.9,.57,z)),Vector3(.38,1.14,2.1),"rust")
 		_box(self,Vector3(14.9,1.22,z),Vector3(.48,.17,1.9),"amber")
 	_drum(Vector3(-6.8,0,36.7),.85,2.7)
@@ -462,11 +463,12 @@ func _build_weighbridge() -> void:
 	_deck("weigh_exit",Vector3(25.5,.30,27),Vector3(32,0,27),6.0,"rust")
 	for x in [14.2,15.5,16.8]:
 		_box(self,Vector3(x,(x-12)/6.18*.75+.025,27),Vector3(.18,.035,2.2),"green")
-	_deck("weigh_far_pad",Vector3(32,0,23),Vector3(32,0,31),8.0,"deck")
+	# Broad turn terraces allow rolling turns instead of precarious in-place pivots.
+	_deck("weigh_far_pad",Vector3(32,0,23),Vector3(32,0,31),12.0,"deck")
 	# A separate ground-level catch return, outside the moving deck centre.
 	_deck("weigh_catch",Vector3(18,-1.15,27),Vector3(26,-1.15,27),8.0,"iron",false)
 	_deck("weigh_escape",Vector3(26,-1.15,30.7),Vector3(32,0,30.7),4.0,"deck",false)
-	_deck("weigh_service_return",Vector3(32,0,31),Vector3(32,0,36.7),7.0,"grate")
+	_deck("weigh_service_return",Vector3(32,0,31),Vector3(32,0,40.4),12.0,"grate")
 	_deck("weigh_return_clear",Vector3(32,0,36.7),Vector3(15.5,.05,36.7),5.8,"deck")
 	for x in [17.4,26.6]:
 		for z in [23.45,30.55]:
