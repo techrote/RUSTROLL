@@ -99,7 +99,7 @@ func _process(_delta: float) -> void:
 	var s: Dictionary = robot.get_motion_snapshot()
 	if s.is_empty():
 		return
-	telemetry.text = "RUSTROLL | %s\nWASD / arrows drive • Q/E lean • Space hold/release hop • C slide/grind • Shift brake • R recover\n%.2f m/s | %s | %s | charge %d%% | lean %.0f° | upright %.2f | axle %.1f rad/s" % [
+	telemetry.text = "RUSTROLL | %s\nWASD / arrows drive • Q/E lean • Space hold/release hop • C slide/grind • Shift brake • R recover\nZ/X camera orbit • B recenter • M motion toggle\n%.2f m/s | %s | %s | charge %d%% | lean %.0f° | upright %.2f | axle %.1f rad/s" % [
 		("RAPIER VERIFIED" if backend.verified_rapier else "REFERENCE ONLY - NOT RAPIER"),
 		s.speed, ("contact" if s.grounded else "air"), ("grind " + s.grind_surface if s.grinding else ("slide" if s.sliding else "grip")), int(s.charge * 100.0),
 		rad_to_deg(s.lean), s.upright, s.wheel_rate]
