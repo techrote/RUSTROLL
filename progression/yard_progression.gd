@@ -27,7 +27,7 @@ var _veto_frame := -1
 var salvage: Node3D
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
-	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started"):
+	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started") or not robot.has_signal("part_fitted") or not robot.has_signal("part_detached"):
 		return false
 	_yard = yard
 	_robot = robot
@@ -41,6 +41,8 @@ func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-prog
 	yard.marker_reached.connect(_on_marker)
 	robot.motion_sample.connect(_on_motion)
 	robot.recovery_started.connect(_on_recovery)
+	robot.part_fitted.connect(_on_part_fitted)
+	robot.part_detached.connect(_on_part_detached)
 	_bound = true
 	salvage = Salvage.new()
 	salvage.name = "YardSalvage"
@@ -58,8 +60,24 @@ func _persist() -> void:
 	else:
 		save_notice = ""
 
-func _profile() -> int:
-	return roundi(clampf(_robot.assistance, 0.0, 1.0) * 100.0)
+func _profile() -> String:
+	var assist := roundi(clampf(_robot.assistance, 0.0, 1.0) * 100.0)
+	return str(assist) + (":skid" if is_instance_valid(_robot.mounted_skid) else "")
+
+func _on_part_fitted(_part_id: String, _mount_id: String, _condition: float) -> void:
+	_setup_changed()
+
+func _on_part_detached(_part_id: String, _pose: Transform3D, _impulse: Vector3) -> void:
+	_setup_changed()
+
+func _setup_changed() -> void:
+	# Committed fit/detach events invalidate an in-flight attempt, even if
+	# both changes happen before the next sample or during the finish tick.
+	# Failed custody transfers emit no signal and leave the attempt intact.
+	if not _run.is_empty() or not _pending.is_empty():
+		_clear_attempt("Equipment changed; climb again")
+	else:
+		changed.emit()
 
 func _valid(snapshot: Dictionary) -> bool:
 	return snapshot.get("active", false) == true and typeof(snapshot.get("position")) == TYPE_VECTOR3 and typeof(snapshot.get("velocity")) == TYPE_VECTOR3 and snapshot.position.is_finite() and snapshot.velocity.is_finite() and typeof(snapshot.get("tick")) == TYPE_INT
@@ -158,11 +176,11 @@ func _settle(frame: int) -> void:
 	if _pending.is_empty() or frame <= _pending.frame:
 		return
 	var earned: Dictionary = _pending.duplicate()
-	var valid: bool = earned.frame != _veto_frame
-	_clear_attempt("Return to the climb for another run")
+	var valid: bool = earned.frame != _veto_frame and earned.profile == _profile()
+	_clear_attempt("Return to the climb for another run" if valid else "Setup changed before bank; climb again")
 	if not valid:
 		return
-	var key := "%s:%d" % [earned.route, earned.profile]
+	var key := "%s:%s" % [earned.route, earned.profile]
 	data.balance = mini(Store.MAX_POINTS, data.balance + earned.points)
 	data.completed[earned.route] = mini(Store.MAX_POINTS, int(data.completed.get(earned.route, 0)) + 1)
 	data.bests[key] = maxi(int(data.bests.get(key, 0)), earned.points)
@@ -187,6 +205,17 @@ func display_text() -> String:
 	var progress := ""
 	if not _run.is_empty():
 		progress = "\n%.1f m new downhill | %.1f m/s peak" % [_run.meters, _run.peak]
-	return "Bank %d | Summit %s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", state, progress,
+	var setup := _profile()
+	var split := setup.split(":")
+	var west: int = data.bests.get("west:" + setup, 0)
+	var east: int = data.bests.get("east:" + setup, 0)
+	var best_text := "PB %s / %s • West %s | East %s" % [
+		"Skid fitted" if split.size() == 2 else "Bare wheel", split[0] + "% assist",
+		str(west) if west > 0 else "–", str(east) if east > 0 else "–"]
+	var legacy_west: int = data.bests.get("west:" + split[0] + ":legacy", 0)
+	var legacy_east: int = data.bests.get("east:" + split[0] + ":legacy", 0)
+	if legacy_west > 0 or legacy_east > 0:
+		best_text += " · Legacy setup W %s / E %s" % [str(legacy_west) if legacy_west > 0 else "–", str(legacy_east) if legacy_east > 0 else "–"]
+	return "Bank %d | Summit %s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", best_text, state, progress,
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]

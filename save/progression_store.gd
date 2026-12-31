@@ -1,6 +1,7 @@
 extends RefCounted
 ## Versioned, strict, bounded save; no in-flight score is ever persisted.
-const VERSION := 1
+const VERSION := 2
+const LEGACY_VERSION := 1
 const ROUTES := ["west", "east"]
 const LIFT_ID := "yard_freight_lift"
 const MAX_POINTS := 1000000000
@@ -18,7 +19,7 @@ static func _integer(value: Variant, lower: int, upper: int) -> bool:
 static func normalize(data: Variant) -> Dictionary:
 	if typeof(data) != TYPE_DICTIONARY or data.size() != 6:
 		return {}
-	if not _integer(data.get("version"), VERSION, VERSION) or not _integer(data.get("balance"), 0, MAX_POINTS):
+	if not _integer(data.get("version"), LEGACY_VERSION, VERSION) or not _integer(data.get("balance"), 0, MAX_POINTS):
 		return {}
 	if typeof(data.get("summit_earned")) != TYPE_BOOL or typeof(data.get("completed")) != TYPE_DICTIONARY or typeof(data.get("bests")) != TYPE_DICTIONARY or typeof(data.get("unlocks")) != TYPE_ARRAY:
 		return {}
@@ -30,14 +31,19 @@ static func normalize(data: Variant) -> Dictionary:
 			return {}
 		result.completed[key] = int(data.completed[key])
 	for key in data.bests:
-		if typeof(key) != TYPE_STRING or key.split(":").size() != 2:
+		if typeof(key) != TYPE_STRING:
 			return {}
 		var fields: PackedStringArray = key.split(":")
+		# V1 did not record equipment identity. Keep its numeric PB in
+		# an explicitly unclassified bucket; never claim it was bare.
+		if fields.size() != 2 and (fields.size() != 3 or data.version != VERSION or fields[2] not in ["skid", "legacy"]):
+			return {}
 		if not fields[0] in ROUTES or not _integer(fields[1].to_int(), 0, 100) or str(fields[1].to_int()) != fields[1] or not result.completed.has(fields[0]):
 			return {}
 		if not _integer(data.bests[key], 1, MAX_POINTS):
 			return {}
-		result.bests[key] = int(data.bests[key])
+		var normalized_key: String = key + ":legacy" if data.version == LEGACY_VERSION else key
+		result.bests[normalized_key] = int(data.bests[key])
 	for key in data.unlocks:
 		if key != LIFT_ID or key in result.unlocks or result.completed.is_empty():
 			return {}
