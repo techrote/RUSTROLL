@@ -24,6 +24,11 @@ const HOP_NORMAL_BLEND := 0.35
 # pose correction; normal pitch balancing resumes on release or contact.
 const AIR_PITCH_LIMIT := 0.36
 const AIR_PITCH_TORQUE := 65.0
+# Separate slow physical recovery for a fallen chassis; R remains the
+# explicit reset. This is bounded stylized actuator torque, not teleport.
+const RIGHTING_TORQUE_LIMIT := 420.0
+const RIGHTING_ENTRY_UP := 0.70
+const RIGHTING_MAX_SPEED := 1.65
 const ROLL_GRIP := 0.78
 const SLIDE_GRIP := 0.085
 const SLIDE_ENTRY_SPEED := 1.6
@@ -75,6 +80,11 @@ const SKID_SWEEP_STEPS := 16
 var command_skid := false
 var command_air_pitch := 0.0
 var last_air_pitch_torque := 0.0
+var command_righting := false
+var righting_active := false
+var righting_armed := false
+var righting_contact_read := false
+var last_righting_torque := Vector3.ZERO
 var skid_deployed := false
 var skid_blocked := false
 var skid_shape: CollisionShape3D
@@ -233,6 +243,9 @@ func set_skid_input(held: bool) -> void:
 func set_air_pitch_input(value: float) -> void:
 	command_air_pitch = clampf(value, -1.0, 1.0)
 
+func set_righting_input(held: bool) -> void:
+	command_righting = held
+
 func _position_skid(offset: Vector3) -> void:
 	var mount := Transform3D(Basis.IDENTITY, offset)
 	for i in mounted_nodes.size():
@@ -322,6 +335,11 @@ func release_drive_input() -> void:
 	command_slide = false
 	command_skid = false
 	command_air_pitch = 0.0
+	command_righting = false
+	righting_active = false
+	righting_armed = false
+	righting_contact_read = false
+	last_righting_torque = Vector3.ZERO
 
 func set_assist_profile(value: float) -> void:
 	assistance = clampf(value, 0.0, 1.0)
@@ -340,6 +358,11 @@ func spawn_at(pose: Transform3D) -> void:
 	command_skid = false
 	command_air_pitch = 0.0
 	last_air_pitch_torque = 0.0
+	command_righting = false
+	righting_active = false
+	righting_armed = false
+	righting_contact_read = false
+	last_righting_torque = Vector3.ZERO
 	if is_instance_valid(skid_shape):
 		_position_skid(SalvageStore.SKID_MOUNT_OFFSET)
 		skid_deployed = false
@@ -427,6 +450,28 @@ func _physics_process(delta: float) -> void:
 		balance_torque -= axis * balance_torque.dot(axis)
 		core.apply_torque(axis * last_air_pitch_torque)
 		wheel.apply_torque(-axis * last_air_pitch_torque)
+	last_righting_torque = Vector3.ZERO
+	var upright := core.global_basis.y.dot(Vector3.UP)
+	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
+	righting_contact_read = wheel.get_contact_count() > 0 or core.get_contact_count() > 0
+	var eligible := righting_contact_read and planar_speed < RIGHTING_MAX_SPEED and absf(core.linear_velocity.y) < 1.0 and absf(throttle) < 0.15
+	if not righting_held:
+		righting_armed = false
+	elif eligible and upright < RIGHTING_ENTRY_UP:
+		righting_armed = true
+	# Retain the explicit held recovery intent over brief missing contacts;
+	# torque itself remains strictly gated on this tick's native sample.
+	righting_active = righting_held and righting_armed and eligible
+	if righting_active:
+		# Drive the actual assembly through contact. Only the near-inverted
+		# singularity needs a small horizontal escape axis; no linear impulse.
+		var error := core.global_basis.y.cross(Vector3.UP)
+		if upright < -0.8 and error.length() < 0.1:
+			error = Vector3(core.global_basis.x.x,0,core.global_basis.x.z).normalized()
+		last_righting_torque = (error * 520.0 - tilt_rate * 45.0).limit_length(RIGHTING_TORQUE_LIMIT)
+		# Avoid doubling the normal attitude actuator while actively recovering.
+		balance_torque = Vector3.ZERO
+		core.apply_torque(last_righting_torque)
 	core.apply_torque(balance_torque.limit_length(MAX_BALANCE_TORQUE))
 	var yaw_error := actual_forward.cross(heading).y
 	var yaw_motor := clampf(yaw_error * 145.0 - core.angular_velocity.y * 24.0, -MAX_STEER_TORQUE, MAX_STEER_TORQUE)
@@ -474,6 +519,7 @@ func get_motion_snapshot() -> Dictionary:
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
 		"air_pitch_torque": last_air_pitch_torque,
+		"righting": righting_active, "righting_contact_sample": righting_contact_read, "righting_torque": last_righting_torque.length(),
 		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid),
 		"skid_deployed": skid_deployed, "skid_blocked": skid_blocked,
 		"skid_contact": skid_deployed and is_instance_valid(skid_shape) and core.has_shape_contact(skid_shape)}
