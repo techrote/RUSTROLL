@@ -14,7 +14,12 @@ const MAX_WHEEL_RATE := 17.0
 const MAX_DRIVE_TORQUE := 40.0
 const MAX_STEER_TORQUE := 110.0
 const MAX_BALANCE_TORQUE := 190.0
-const MAX_HOP_IMPULSE := 80.0
+# Target launch speed scales with charge and total fitted assembly mass.
+# A finite impulse cap prevents a heavy future mount magnifying energy.
+const MAX_HOP_IMPULSE := 145.0
+const HOP_FULL_SPEED := 3.65
+const HOP_SHORT_SPEED := 0.82
+const HOP_NORMAL_BLEND := 0.35
 const ROLL_GRIP := 0.78
 const SLIDE_GRIP := 0.085
 const SLIDE_ENTRY_SPEED := 1.6
@@ -54,6 +59,9 @@ var command_brake := false
 var previous_tick := -1
 var last_drive_torque := 0.0
 var last_hop_impulse := 0.0
+var last_hop_direction := Vector3.ZERO
+var hop_surface := ""
+var spring_mesh: Array[MeshInstance3D] = []
 var hops := 0
 var recoveries := 0
 # Low rear shoe remains a real compound collider while deployed. Keep the
@@ -142,6 +150,7 @@ func _build() -> void:
 		_box(core, Vector3(0.11, 0.82, 0.22), Vector3(side * 0.32, 0.34, 0), iron)
 		var barrel := _cylinder(core, 0.095, 0.46, Vector3(side * 0.32, 0.46, 0), copper)
 		barrel.rotation.x = 0.15
+		spring_mesh.append(barrel)
 		_box(core, Vector3(0.20, 0.13, 0.26), Vector3(side * 0.32, 0.02, 0), oxide)
 	head = Node3D.new()
 	head.position = Vector3(0, 1.29, -0.08)
@@ -337,6 +346,8 @@ func _finish_recovery(pose: Transform3D) -> void:
 	charge = 0.0
 	hop_was_held = false
 	last_hop_impulse = 0.0
+	last_hop_direction = Vector3.ZERO
+	hop_surface = ""
 	recover_pending = false
 	recoveries += 1
 	recovered.emit()
@@ -397,19 +408,32 @@ func _physics_process(delta: float) -> void:
 	var yaw_error := actual_forward.cross(heading).y
 	var yaw_motor := clampf(yaw_error * 145.0 - core.angular_velocity.y * 24.0, -MAX_STEER_TORQUE, MAX_STEER_TORQUE)
 	core.apply_torque(Vector3.UP * yaw_motor * (0.2 if not grounded else 1.0))
-	if grounded and hop:
+	# Charge only against a real supporting wheel contact, not a nearby
+	# floor underneath a side scrape. Lost contact cancels stored charge.
+	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	if not support:
+		charge = 0.0
+	if support and hop:
 		charge = minf(1.0, charge + delta * 1.5)
 	if hop_was_held and not hop:
-		# Stylized contact actuator, not a resolved spring. No air-jump.
-		if grounded and charge > 0.02:
-			last_hop_impulse = lerpf(28.0, MAX_HOP_IMPULSE, charge)
-			core.apply_central_impulse(Vector3.UP * last_hop_impulse * (core.mass / (core.mass + wheel.mass)))
-			wheel.apply_central_impulse(Vector3.UP * last_hop_impulse * (wheel.mass / (core.mass + wheel.mass)))
+		if support and charge > 0.02:
+			var total_mass := core.mass + wheel.mass
+			# Blend measured support normal with vertical to make uphill and
+			# downhill rebound readable without steering/teleporting velocity.
+			last_hop_direction = Vector3.UP.lerp(ground_hit.normal, HOP_NORMAL_BLEND).normalized()
+			var speed_delta := lerpf(HOP_SHORT_SPEED,HOP_FULL_SPEED,charge)
+			last_hop_impulse = minf(MAX_HOP_IMPULSE, total_mass * speed_delta)
+			core.apply_central_impulse(last_hop_direction * last_hop_impulse * (core.mass / total_mass))
+			wheel.apply_central_impulse(last_hop_direction * last_hop_impulse * (wheel.mass / total_mass))
+			hop_surface = str(ground_hit.collider.name)
 			hops += 1
 		charge = 0.0
-	if not grounded and not hop:
-		charge = 0.0
 	hop_was_held = hop
+	# Visible compression of the two decorative spring barrels. Never resize
+	# a collision shape or drive a transform of either physical body.
+	for spring in spring_mesh:
+		spring.scale.y = 1.0 - 0.35 * charge
+		spring.position.y = 0.46 - 0.07 * charge
 	head.rotation.y = lerpf(head.rotation.y, -steer * 0.36, 0.09)
 	head.rotation.x = lerpf(head.rotation.x, charge * 0.22 - clampf(core.linear_velocity.y * 0.03, -0.2, 0.2), 0.10)
 	motion_sample.emit(get_motion_snapshot())
@@ -425,6 +449,7 @@ func get_motion_snapshot() -> Dictionary:
 		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
+		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
 		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid),
 		"skid_deployed": skid_deployed, "skid_blocked": skid_blocked,
 		"skid_contact": skid_deployed and is_instance_valid(skid_shape) and core.has_shape_contact(skid_shape)}
