@@ -197,6 +197,37 @@ func _build() -> void:
 	_deck("east_transfer", Vector3(7.4, 1.32, -72), Vector3(7.4, 1.32, -83), 9.0, "grate")
 	_deck("east_chute_b", Vector3(7.4, 1.32, -83), Vector3(6.1, 0, -101), 9.0, "rust")
 	_deck("finish", Vector3(0, 0, -101), Vector3(0, 0, -115), 22, "deck")
+	# Sorting Gallery: a complete ground-level return from the finish, outside
+	# the chute catch. Geometrically continuous ramps, wide flat turning pads,
+	# and two freight tunnels make the progression loop possible without reset.
+	_deck("gallery_finish_link", Vector3(-7, 0, -110), Vector3(-23, 0, -110), 9, "deck")
+	_deck("gallery_south_turn", Vector3(-23, 0, -114), Vector3(-23, 0, -103), 10, "deck")
+	_deck("gallery_south_ramp", Vector3(-23, 0, -103), Vector3(-23, 1.05, -88), 8, "rust")
+	_deck("gallery_sorting", Vector3(-23, 1.05, -88), Vector3(-23, 1.05, -66), 9, "grate")
+	_deck("gallery_north_ramp", Vector3(-23, 1.05, -66), Vector3(-23, -0.65, -48), 8, "rust")
+	_deck("gallery_low_tunnel", Vector3(-23, -0.65, -48), Vector3(-23, -0.65, -24), 9, "iron")
+	_deck("gallery_home_ramp", Vector3(-23, -0.65, -24), Vector3(-23, 0, -10), 8, "grate")
+	_deck("gallery_north_turn", Vector3(-23, 0, -10), Vector3(-23, 0, 7), 10, "deck")
+	_deck("gallery_home_link", Vector3(-23, 0, 4), Vector3(-2, 0, 4), 9, "deck")
+	# Low outer curbs contain a miss; interior machinery is physically solid
+	# but the centre driving lane is kept clear.
+	for z in [-96.0, -78.0, -57.0, -36.0, -16.0]:
+		_solid("gallery_outer_curb", Transform3D(Basis.IDENTITY, Vector3(-27.5, 0.35, z)), Vector3(0.35, 2.0, 12), "iron")
+	for z in [-83.0, -73.0, -43.0, -30.0]:
+		var deck_y := 1.05 if z < -66 else -0.65
+		for x in [-26.5, -19.5]:
+			_solid("gallery_sorting_bin", Transform3D(Basis.IDENTITY, Vector3(x, deck_y+1.0, z)), Vector3(1.25, 2.0, 2.5), "copper")
+			_box(self, Vector3(x,deck_y+2.05,z), Vector3(1.4,0.12,2.7), "rust")
+		_box(self, Vector3(-23,deck_y+3.1,z), Vector3(8.0,0.5,0.6), "iron")
+		_box(self, Vector3(-23,deck_y+2.82,z), Vector3(2.5,0.12,0.35), "amber")
+		var gallery_light := OmniLight3D.new()
+		gallery_light.light_color = Color("#e2a76c") if z < -66 else Color("#a4b8a7")
+		gallery_light.light_energy = 1.0
+		gallery_light.omni_range = 9
+		gallery_light.position = Vector3(-23,deck_y+2.6,z)
+		add_child(gallery_light)
+	_marker("yard_gallery_sorting", "station", Vector3(-23, 2.05, -77), Vector3(4.5, 2.4, 2.0))
+	_marker("yard_gallery_tunnel", "station", Vector3(-23, 0.35, -37), Vector3(4.5, 2.4, 2.0))
 	var rail := _deck("west_rail", Vector3(-6.1, 3.6, -61), Vector3(-6.1, 2.17, -78), 0.75, "rail", false)
 	rail.add_to_group("rustroll_grind_surface")
 	rail.set_meta("surface_id", "yard_west_rail")
