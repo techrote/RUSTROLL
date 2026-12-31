@@ -2,12 +2,14 @@ extends Node3D
 ## Editable procedural district. Deck coordinates represent TOP surfaces.
 ## No position driving, teleports, scoring, or simulated grind claims.
 const Marker = preload("res://world/route_marker.gd")
+const FreightLift = preload("res://machinery/freight_lift.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
 var markers: Dictionary = {}
 var surfaces: Dictionary = {}
 var palette: Dictionary = {}
+var freight_lift: AnimatableBody3D
 
 func _ready() -> void:
 	_make_palette()
@@ -16,6 +18,9 @@ func _ready() -> void:
 func bind_player(core: RigidBody3D) -> void:
 	for marker in markers.values():
 		marker.expected_player = core
+
+func bind_shortcut(robot: Node3D, progression: Node) -> void:
+	freight_lift.bind_session(robot, progression)
 
 func _mat(color: Color, metal: float, glow: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -154,6 +159,19 @@ func _build() -> void:
 	_deck("rest_b", Vector3(0, 2.4, -35), Vector3(0, 2.4, -40), 8, "deck")
 	_deck("climb_c", Vector3(0, 2.4, -40), Vector3(0, 3.15, -49), 7, "grate")
 	_deck("summit", Vector3(0, 3.15, -49), Vector3(0, 3.15, -60), 21, "deck")
+	# Dedicated east-side freight shuttle, outside old climb and chutes.
+	# West-facing boarding mouths connect the opening and summit landings.
+	_deck("freight_lower_dock", Vector3(3.0, 0, -5), Vector3(10.5, 0, -5), 6.0, "deck")
+	_deck("freight_upper_dock", Vector3(2.0, 3.15, -49), Vector3(10.5, 3.15, -49), 8.0, "deck")
+	freight_lift = FreightLift.new()
+	freight_lift.name = "FreightShuttle"
+	add_child(freight_lift)
+	# Paired guide trusses below the moving deck. No collider in its travel lane.
+	for z in range(-46, -7, 6):
+		var h := 1.0 + (-float(z) - 5.0) / 44.0 * 3.15
+		for x in [12.0, 17.0]:
+			_box(self, Vector3(x, -2.0 + h * 0.5, z), Vector3(0.45,h,0.5), "iron")
+			_box(self, Vector3(x, -2.0+h,z), Vector3(0.4,0.25,6.1), "rust")
 	# Wide gentle scrap chute down the west line; a physical narrow rail alongside.
 	_deck("west_chute_a", Vector3(-3.3, 3.15, -60), Vector3(-3.3, 1.65, -78), 8.0, "grate")
 	_deck("west_transfer", Vector3(-3.3, 1.65, -78), Vector3(-3.3, 1.65, -82), 8.0, "deck")

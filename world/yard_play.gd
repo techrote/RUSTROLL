@@ -8,6 +8,7 @@ const ProgressHud = preload("res://ui/progression_hud.gd")
 var robot: Node3D
 var status: Label
 var backend: Dictionary
+var yard: Node3D
 var last_marker := "Maintenance bay"
 
 func _ready() -> void:
@@ -36,7 +37,7 @@ func _ready() -> void:
 	sun.light_energy = 1.4
 	sun.shadow_enabled = true
 	add_child(sun)
-	var yard := YardScene.instantiate()
+	yard = YardScene.instantiate()
 	add_child(yard)
 	robot = RobotScene.instantiate()
 	robot.position = yard.START
@@ -45,9 +46,11 @@ func _ready() -> void:
 	var progression := Progression.new()
 	add_child(progression)
 	progression.bind(yard, robot, "user://rustroll-progression-v1.json" if backend.verified_rapier else "user://rustroll-progression-v1-reference.json")
+	yard.bind_shortcut(robot, progression)
 	var progress_hud := ProgressHud.new()
 	ui.add_child(progress_hud)
 	progress_hud.attach(progression)
+	progress_hud.position.y = 150
 	yard.marker_reached.connect(func(id: String, kind: String, _snapshot: Dictionary):
 		last_marker = "%s (%s)" % [id, kind])
 	var camera: Camera3D = CameraScript.new()
@@ -58,4 +61,4 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if is_instance_valid(robot):
 		var s: Dictionary = robot.get_motion_snapshot()
-		status.text = "%s | Dismantling Yard\nWASD drive • Q/E lean • Space charge hop • C slide • Shift brake • R recover\n%.2f m/s | %s | Last physical marker: %s\nClimb, choose chute, finish to bank. R forfeits a run; slide on contact, no rail grind yet." % ["Rapier verified" if backend.verified_rapier else "REFERENCE ONLY — NOT RAPIER", s.speed, ("slide" if s.sliding else "grip"), last_marker]
+		status.text = "%s | Dismantling Yard\nWASD drive • Q/E lean • Space charge hop • C slide • Shift brake • R recover\n%.2f m/s | %s | Last physical marker: %s\nClimb, choose chute, finish to bank. R forfeits a run; slide on contact, no rail grind yet.\n%s" % ["Rapier verified" if backend.verified_rapier else "REFERENCE ONLY — NOT RAPIER", s.speed, ("slide" if s.sliding else "grip"), last_marker, yard.freight_lift.status_text()]
