@@ -253,6 +253,14 @@ func buy_available_shortcut(shortcut_id: String, actual_world_available: bool) -
 	changed.emit()
 	return true
 
+## Read-only authority seam for the actual in-world sorting selector.
+## The first bank must be durable, and the exact roller stock must be parked.
+func sorting_reverse_available() -> bool:
+	return save_ok and not data.completed.is_empty() and is_instance_valid(salvage) and salvage.roller_parked()
+
+func sorting_operator() -> Node3D:
+	return _robot if _bound and is_instance_valid(_robot) else null
+
 func display_text() -> String:
 	var progress := ""
 	if not _run.is_empty():

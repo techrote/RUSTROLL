@@ -9,6 +9,7 @@ var progression: Node
 var tread: Node3D
 var indicator: StandardMaterial3D
 var powered := false
+var reverse_selected := false
 
 func _mat(color: Color, metal: float, glow := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -72,16 +73,51 @@ func _ready() -> void:
 func bind_session(session: Node) -> void:
 	progression = session
 
+## Reversal is a local control on either docking road, not a player
+## velocity override. The same stock may be reclaimed at its workshop;
+## doing so withdraws reverse access. Every reopened session starts forward.
+func reverse_available() -> bool:
+	return is_instance_valid(progression) and progression.sorting_reverse_available()
+
+func interact_reverse() -> bool:
+	if not powered or not reverse_available():
+		return false
+	var robot: Node3D = progression.sorting_operator()
+	if not is_instance_valid(robot) or not robot.is_active_player() or not robot.grounded or robot.core.linear_velocity.length() > .8:
+		return false
+	if self in robot.wheel.get_colliding_bodies() or self in robot.core.get_colliding_bodies():
+		return false
+	var local := to_local(robot.wheel.global_position)
+	var approach := absf(local.x) < 2.6 and local.z >= -7.9 and local.z <= -5.9
+	var service := local.x >= 6.2 and local.x <= 9.0 and absf(local.z) < 2.7
+	if absf(local.y) > 1.6 or not (approach or service):
+		return false
+	reverse_selected = not reverse_selected
+	return true
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.physical_keycode == KEY_N and event.pressed and not event.echo and interact_reverse():
+		get_viewport().set_input_as_handled()
+
 func _physics_process(delta: float) -> void:
 	var active: bool = is_instance_valid(progression) and not progression.data.completed.is_empty()
-	if active != powered:
-		powered = active
-		constant_angular_velocity = Vector3.UP * RATE if powered else Vector3.ZERO
-		var color := Color("#9fbf8f") if powered else Color("#bf843e")
+	if not active or not reverse_available():
+		reverse_selected = false
+	var changed := active != powered
+	powered = active
+	var rate := (-RATE if reverse_selected else RATE) if powered else 0.0
+	var field := Vector3.UP * rate
+	if changed or constant_angular_velocity != field:
+		constant_angular_velocity = field
+		var color := Color("#95bbd1") if reverse_selected else (Color("#9fbf8f") if powered else Color("#bf843e"))
 		indicator.albedo_color = color
 		indicator.emission = color
 	if powered:
-		tread.rotate_y(RATE * delta)
+		tread.rotate_y(rate * delta)
 
 func status_text() -> String:
-	return "Sorting turntable powered — use the annular deck to transfer to the side service exit." if powered else "Sorting turntable parked until the first legitimate descent is banked."
+	if not powered:
+		return "Sorting turntable parked until the first legitimate descent is banked."
+	if reverse_available():
+		return "Sorting table %s — N at stopped dock switches direction (roller parked)." % ("REVERSE" if reverse_selected else "FORWARD")
+	return "Sorting table forward — park the workshop roller to enable reversible transfer."

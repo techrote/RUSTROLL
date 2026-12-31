@@ -260,6 +260,15 @@ func _set_skid_geometry() -> void:
 	visuals[1].mesh.size = Vector3(0.60, 0.12, 0.44) * ratio
 	visuals[1].position = Vector3(0,-0.06,0) * ratio + offset
 
+## A stored finite roller can be an installed workshop resource for the
+## sorting selector without consuming or duplicating its identity. Only the
+## durable custody transfer, and the corresponding parked native body, count.
+func roller_parked() -> bool:
+	if not enabled or not bodies.has(Store.ID) or _part(Store.ID).state != "stored":
+		return false
+	var item: RigidBody3D = bodies[Store.ID]
+	return is_instance_valid(item) and item.freeze and item.visible and item.global_position.distance_to(Store.workshop_slot(Store.ID)) < .005
+
 func service_available() -> bool:
 	return _service_access.is_valid() and _service_access.call() == true
 
@@ -412,6 +421,8 @@ func display_text() -> String:
 		var rec := _part(id)
 		var name_text := "Roller" if id == Store.ID else "Skid"
 		var detail := "K detach at rest · Hard strikes can shed" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		if id == Store.ID and rec.state == "stored":
+			detail += " · Sorting direction selector ready (N at table)" if service_available() else " · Selector after first descent"
 		if id == Store.SKID_ID and rec.state == "stored" and not skid_serviced():
 			detail += " · L service at bay" if service_available() else " · Service after first descent"
 		lines.append("%s • %s · %.0f%% · %s" % [name_text,rec.state,rec.condition*100.0,detail])
