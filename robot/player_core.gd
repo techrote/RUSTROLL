@@ -5,3 +5,17 @@ func is_player_core() -> bool:
 
 func get_motion_snapshot() -> Dictionary:
 	return get_parent().get_motion_snapshot()
+
+# Track native local shape ownership, not a proximity guess or whole-core hit.
+var contacted_shapes: Array[Object] = []
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	contacted_shapes.clear()
+	for i in state.get_contact_count():
+		var owner_id := shape_find_owner(state.get_contact_local_shape(i))
+		var owner := shape_owner_get_owner(owner_id)
+		if is_instance_valid(owner) and owner not in contacted_shapes:
+			contacted_shapes.append(owner)
+
+func has_shape_contact(shape: CollisionShape3D) -> bool:
+	return shape in contacted_shapes

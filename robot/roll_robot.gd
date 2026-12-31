@@ -20,7 +20,7 @@ const SLIDE_GRIP := 0.085
 const SLIDE_ENTRY_SPEED := 1.6
 const SLIDE_EXIT_SPEED := 0.9
 # Native rail contact assist. The tyre remains the contact surface in this
-# tranche; a separate deployable skid/mount is not yet implemented.
+# mode; the optional rear shoe is independently deployed with V.
 const GRIND_GRIP := 0.035
 const GRIND_ENTRY_ALIGNMENT := 0.85
 const GRIND_EXIT_ALIGNMENT := 0.68
@@ -56,6 +56,14 @@ var last_drive_torque := 0.0
 var last_hop_impulse := 0.0
 var hops := 0
 var recoveries := 0
+# Low rear shoe remains a real compound collider while deployed. Keep the
+# serialized mount socket separate from its temporary deployment position.
+const SKID_DEPLOY_OFFSET := Vector3(0, -0.55, 0.86)
+const SKID_SWEEP_STEPS := 16
+var command_skid := false
+var skid_deployed := false
+var skid_blocked := false
+var skid_shape: CollisionShape3D
 var mounted_skid: RigidBody3D
 var mounted_nodes: Array[Node3D] = []
 var mounted_local: Array[Transform3D] = []
@@ -114,6 +122,8 @@ func _build() -> void:
 	core.collision_layer = 2
 	core.collision_mask = 1
 	core.can_sleep = false
+	core.contact_monitor = true
+	core.max_contacts_reported = 16
 	add_child(core)
 	core.add_to_group("rustroll_player_core")
 	var core_shape := CollisionShape3D.new()
@@ -202,6 +212,35 @@ func set_drive_input(throttle: float, steer: float, lean: float, hop: bool, brak
 func set_slide_input(held: bool) -> void:
 	command_slide = held
 
+func set_skid_input(held: bool) -> void:
+	command_skid = held
+
+func _position_skid(offset: Vector3) -> void:
+	var mount := Transform3D(Basis.IDENTITY, offset)
+	for i in mounted_nodes.size():
+		mounted_nodes[i].transform = mount * mounted_local[i]
+
+func _update_skid(wanted: bool) -> void:
+	skid_blocked = false
+	if not is_instance_valid(skid_shape) or wanted == skid_deployed:
+		return
+	# Sweep the same native shape through the translation, no clipping into
+	# floors or machinery. Retraction waits if physically obstructed too.
+	var mount_from := SKID_DEPLOY_OFFSET if skid_deployed else SalvageStore.SKID_MOUNT_OFFSET
+	var mount_to := SKID_DEPLOY_OFFSET if wanted else SalvageStore.SKID_MOUNT_OFFSET
+	var idx := mounted_nodes.find(skid_shape)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = skid_shape.shape
+	query.collision_mask = core.collision_mask
+	query.exclude = [core.get_rid(), wheel.get_rid(), mounted_skid.get_rid()]
+	for i in range(1, SKID_SWEEP_STEPS + 1):
+		query.transform = core.global_transform * Transform3D(Basis.IDENTITY, mount_from.lerp(mount_to, float(i) / SKID_SWEEP_STEPS)) * mounted_local[idx]
+		if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+			skid_blocked = true
+			return
+	_position_skid(mount_to)
+	skid_deployed = wanted
+
 func _set_sliding(value: bool) -> void:
 	sliding = value
 	if not sliding:
@@ -263,6 +302,7 @@ func release_drive_input() -> void:
 	command_hop = false
 	command_brake = false
 	command_slide = false
+	command_skid = false
 
 func set_assist_profile(value: float) -> void:
 	assistance = clampf(value, 0.0, 1.0)
@@ -278,6 +318,11 @@ func spawn_at(pose: Transform3D) -> void:
 	recover_pending = true
 	_set_sliding(false)
 	command_slide = false
+	command_skid = false
+	if is_instance_valid(skid_shape):
+		_position_skid(SalvageStore.SKID_MOUNT_OFFSET)
+		skid_deployed = false
+		skid_blocked = false
 	recovery_started.emit()
 	call_deferred("_finish_recovery", pose)
 
@@ -315,6 +360,7 @@ func _physics_process(delta: float) -> void:
 	if wheel.global_position.y < -12.0:
 		spawn_at(spawn_pose)
 		return
+	_update_skid(command_skid if manual_input else Input.is_action_pressed("deploy_skid"))
 	var planar_speed := Vector2(core.linear_velocity.x, core.linear_velocity.z).length()
 	# The hysteresis prevents contact/grip oscillation at the engagement edge.
 	# Brake wins; a held key cannot keep reduced friction through air or a bail.
@@ -379,7 +425,9 @@ func get_motion_snapshot() -> Dictionary:
 		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
-		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid)}
+		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid),
+		"skid_deployed": skid_deployed, "skid_blocked": skid_blocked,
+		"skid_contact": skid_deployed and is_instance_valid(skid_shape) and core.has_shape_contact(skid_shape)}
 
 ## Physical compound-body socket. The finite inventory owns custody and the
 ## spare body; the robot owns its collision shape, mesh and mass while fitted.
@@ -395,6 +443,8 @@ func fit_skid(item: RigidBody3D) -> void:
 	var mount := Transform3D(Basis.IDENTITY,SalvageStore.SKID_MOUNT_OFFSET)
 	for child in item.get_children():
 		if child is Node3D:
+			if child is CollisionShape3D:
+				skid_shape = child
 			mounted_nodes.append(child)
 			mounted_local.append(child.transform)
 			child.reparent(core,false)
@@ -410,3 +460,6 @@ func remove_skid(item: RigidBody3D) -> void:
 	mounted_nodes.clear()
 	mounted_local.clear()
 	mounted_skid = null
+	skid_shape = null
+	skid_deployed = false
+	skid_blocked = false
