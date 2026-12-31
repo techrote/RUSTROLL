@@ -4,6 +4,7 @@ extends Node3D
 const Marker = preload("res://world/route_marker.gd")
 const FreightLift = preload("res://machinery/freight_lift.gd")
 const CraneBridge = preload("res://machinery/crane_bridge.gd")
+const SortingTurntable = preload("res://machinery/sorting_turntable.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -13,6 +14,7 @@ var palette: Dictionary = {}
 var freight_lift: AnimatableBody3D
 var crane_bridge: AnimatableBody3D
 var maintenance_belts: Dictionary = {}
+var sorting_turntable: StaticBody3D
 
 func _ready() -> void:
 	_make_palette()
@@ -25,6 +27,7 @@ func bind_player(core: RigidBody3D) -> void:
 func bind_shortcut(robot: Node3D, progression: Node) -> void:
 	freight_lift.bind_session(robot, progression)
 	crane_bridge.bind_session(robot, progression)
+	sorting_turntable.bind_session(progression)
 
 func _mat(color: Color, metal: float, glow: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -270,6 +273,7 @@ func _build() -> void:
 	_build_crane_graveyard()
 	_build_rustwash_drain()
 	_build_maintenance_belts()
+	_build_sorting_turntable()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -407,3 +411,34 @@ func _build_maintenance_belts() -> void:
 		lamp.omni_range = 8.0
 		lamp.position = Vector3(0,4.0,z)
 		add_child(lamp)
+
+
+# The rear maintenance platform now leads to a powered circular sorting
+# table and a side service road. All travel is via actual connected ground.
+# First bank powers the rotational contact field; the parked disk still
+# supports manually driven travel, so no new progression gate can softlock.
+func _build_sorting_turntable() -> void:
+	_deck("turntable_approach",Vector3(0,0,30),Vector3(0,0,32),6.0,"grate")
+	sorting_turntable = SortingTurntable.new()
+	sorting_turntable.name = "SortingTurntable"
+	sorting_turntable.position = Vector3(0,-.22,36.7)
+	add_child(sorting_turntable)
+	_deck("turntable_side_exit",Vector3(4.5,.05,36.7),Vector3(12,.05,36.7),8.0,"deck")
+	_deck("turntable_service_pad",Vector3(12,.05,40),Vector3(12,.05,32),7.0,"grate")
+	_deck("turntable_return",Vector3(12,.05,32),Vector3(12,0,27),6.0,"rust")
+	_deck("turntable_return_link",Vector3(12,0,27),Vector3(3.8,0,27),5.4,"deck")
+	for z in [34.2,39.2]:
+		_solid("turntable_buffer",Transform3D(Basis.IDENTITY,Vector3(14.9,.57,z)),Vector3(.38,1.14,2.1),"rust")
+		_box(self,Vector3(14.9,1.22,z),Vector3(.48,.17,1.9),"amber")
+	_drum(Vector3(-6.8,0,36.7),.85,2.7)
+	_drum(Vector3(12,0,41.7),1.05,2.8)
+	for x in [-6.7,6.7]:
+		_box(self,Vector3(x,2.75,36.7),Vector3(.46,5.5,.62),"iron")
+	_box(self,Vector3(0,5.2,36.7),Vector3(13.8,.55,.65),"rust")
+	_box(self,Vector3(0,4.83,36.7),Vector3(4.1,.19,.42),"amber")
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color("#dfb97f")
+	lamp.light_energy = 1.3
+	lamp.omni_range = 12
+	lamp.position = Vector3(0,4.7,36.7)
+	add_child(lamp)
