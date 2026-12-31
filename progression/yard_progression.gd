@@ -5,6 +5,7 @@ signal banked(route_id: String, points: int)
 signal shortcut_unlocked(shortcut_id: String)
 
 const Store = preload("res://save/progression_store.gd")
+const Salvage = preload("res://inventory/yard_salvage.gd")
 const LIFT_PRICE := 30
 const ENTRY_Z := -62.0
 const MIN_FORWARD_M := 30.0
@@ -23,6 +24,7 @@ var _yard: Node3D
 var _robot: Node3D
 var _bound := false
 var _veto_frame := -1
+var salvage: Node3D
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
 	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started"):
@@ -40,6 +42,10 @@ func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-prog
 	robot.motion_sample.connect(_on_motion)
 	robot.recovery_started.connect(_on_recovery)
 	_bound = true
+	salvage = Salvage.new()
+	salvage.name = "YardSalvage"
+	yard.add_child(salvage)
+	salvage.bind(robot, save_path + ".salvage.json")
 	changed.emit()
 	return true
 
@@ -181,5 +187,6 @@ func display_text() -> String:
 	var progress := ""
 	if not _run.is_empty():
 		progress = "\n%.1f m new downhill | %.1f m/s peak" % [_run.meters, _run.peak]
-	return "Bank %d | Summit %s\n%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", state, progress,
-		("\n" + save_notice) if not save_notice.is_empty() else ""]
+	return "Bank %d | Summit %s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", state, progress,
+		("\n" + save_notice) if not save_notice.is_empty() else "",
+		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
