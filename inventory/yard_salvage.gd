@@ -1,6 +1,6 @@
 extends Node3D
 ## Two finite authored identities, one carry slot, two actual workshop bays.
-## No fitted-part or handling claims: mount transactions belong to robot lane.
+## Existing finite skid identity can transfer into the robot’s physical socket.
 const Store = preload("res://save/salvage_store.gd")
 const PICK_REACH := 1.45
 const SHAPE_SIZE := Vector3(0.54, 0.34, 0.44)
@@ -10,6 +10,7 @@ var body: RigidBody3D # Original roller alias retained for old test harness.
 var data: Dictionary # Original roller record alias.
 var roster: Dictionary
 var bodies := {}
+var shapes := {}
 var path: String
 var enabled := false
 var notice := ""
@@ -53,6 +54,7 @@ func bind(owner_robot: Node3D, save_path: String) -> bool:
 			_box(item, Vector3(0.60,0.12,0.44), Vector3(0,-0.06,0), Color("#9fa995"))
 		add_child(item)
 		bodies[id] = item
+		shapes[id] = shape
 		_apply_record(id)
 	body = bodies[Store.ID]
 	enabled = true
@@ -138,6 +140,17 @@ func _transfer(id: String, state: String, pose: Transform3D, velocity := Vector3
 func _apply_record(id: String) -> void:
 	var item: RigidBody3D = bodies[id]
 	var rec := _part(id)
+	if id == Store.SKID_ID and robot.mounted_skid == item and rec.state != "mounted":
+		robot.remove_skid(item)
+	if rec.state == "mounted":
+		item.freeze = true
+		item.visible = false
+		item.collision_layer = 0
+		item.collision_mask = 0
+		item.linear_velocity = Vector3.ZERO
+		item.angular_velocity = Vector3.ZERO
+		robot.fit_skid(item)
+		return
 	item.global_transform = Store.pose(rec)
 	item.visible = rec.state != "carried"
 	item.freeze = rec.state in ["carried","stored"]
@@ -148,7 +161,7 @@ func _apply_record(id: String) -> void:
 	item.sleeping = false
 
 func _near(id: String) -> bool:
-	if not enabled or not bodies.has(id) or _part(id).state == "carried" or not robot.is_active_player():
+	if not enabled or not bodies.has(id) or _part(id).state in ["carried","mounted"] or not robot.is_active_player():
 		return false
 	var item: RigidBody3D = bodies[id]
 	if robot.core.global_position.distance_to(item.global_position) > PICK_REACH or robot.core.linear_velocity.length() > 2.0 or item.linear_velocity.length() > 1.5:
@@ -175,7 +188,7 @@ func collect(id := "") -> bool:
 func _clear(id: String, pose: Transform3D) -> bool:
 	var item: RigidBody3D = bodies[id]
 	var check := PhysicsShapeQueryParameters3D.new()
-	check.shape = item.get_node("Shape").shape
+	check.shape = shapes[id]
 	check.transform = pose
 	check.collision_mask = 1|2|4|8
 	check.exclude = [item.get_rid()]
@@ -208,6 +221,34 @@ func store_at_workshop() -> bool:
 		return false
 	return _transfer(id,"stored",pose)
 
+## Press K at rest to fit the carried skid or release the fitted one.
+## Persist first, so failed writes leave mass, collider and custody unchanged.
+func toggle_skid() -> bool:
+	if not enabled or not robot.is_active_player() or robot.core.linear_velocity.length() > 1.0 or robot.core.angular_velocity.length() > 1.0:
+		return false
+	var id := Store.SKID_ID
+	if _part(id).state == "mounted":
+		if not carried_id().is_empty():
+			notice = "Free the carry slot before detaching skid."
+			return false
+		var pose := Transform3D(robot.core.global_basis,robot.core.global_position + robot.heading*1.30 + Vector3.UP*0.30)
+		if not _clear(id,pose):
+			notice = "Skid detach blocked; choose clear space."
+			return false
+		if not _transfer(id,"loose",pose,robot.core.linear_velocity):
+			return false
+		robot.part_detached.emit(id,pose,Vector3.ZERO)
+		return true
+	if carried_id() != id or not robot.can_fit_part(id,Store.SKID_MOUNT):
+		return false
+	if not _clear(id,robot.skid_mount_pose()):
+		notice = "Skid socket blocked."
+		return false
+	if not _transfer(id,"mounted",Transform3D(Basis.IDENTITY,Store.SKID_MOUNT_OFFSET)):
+		return false
+	robot.part_fitted.emit(id,Store.SKID_MOUNT,_part(id).condition)
+	return true
+
 func checkpoint() -> void:
 	if not enabled:
 		return
@@ -219,7 +260,7 @@ func _physics_process(_delta: float) -> void:
 	if not enabled:
 		return
 	for id in Store.IDS:
-		if _part(id).state in ["stored","carried"]:
+		if _part(id).state in ["stored","carried","mounted"]:
 			continue
 		var item: RigidBody3D = bodies[id]
 		if item.global_position.y < -12.0 or absf(item.global_position.x) > 80.0 or absf(item.global_position.z) > 200.0:
@@ -233,7 +274,7 @@ func _physics_process(_delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()):
+		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()) or (event.physical_keycode == KEY_K and toggle_skid()):
 			get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
@@ -247,7 +288,7 @@ func display_text() -> String:
 	for id in Store.IDS:
 		var rec := _part(id)
 		var name_text := "Roller" if id == Store.ID else "Skid"
-		var detail := "H release · J matching bay" if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		var detail := "K detach at rest" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
 		lines.append("%s • %s · %.0f%% · %s" % [name_text,rec.state,rec.condition*100.0,detail])
 	if not notice.is_empty():
 		lines.append(notice)

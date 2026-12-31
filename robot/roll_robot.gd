@@ -5,6 +5,7 @@ extends Node3D
 signal recovery_started
 signal recovered
 signal part_detached(part_id: String, pose: Transform3D, impulse: Vector3)
+signal part_fitted(part_id: String, mount_id: String, condition: float)
 signal motion_sample(snapshot: Dictionary)
 
 const CoreScript = preload("res://robot/player_core.gd")
@@ -55,6 +56,10 @@ var last_drive_torque := 0.0
 var last_hop_impulse := 0.0
 var hops := 0
 var recoveries := 0
+var mounted_skid: RigidBody3D
+var mounted_nodes: Array[Node3D] = []
+var mounted_local: Array[Transform3D] = []
+const SalvageStore = preload("res://save/salvage_store.gd")
 
 func _ready() -> void:
 	preload("res://core/input_defaults.gd").install()
@@ -374,9 +379,34 @@ func get_motion_snapshot() -> Dictionary:
 		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
-		"recoveries": recoveries, "active": is_active_player()}
+		"recoveries": recoveries, "active": is_active_player(), "mounted_skid": is_instance_valid(mounted_skid)}
 
-## Slot interface for the later inventory lane. This milestone does not detach
-## components or emit fictitious detachment receipts.
-func can_fit_part(_part_id: String, _mount_id: String) -> bool:
-	return false
+## Physical compound-body socket. The finite inventory owns custody and the
+## spare body; the robot owns its collision shape, mesh and mass while fitted.
+func can_fit_part(part_id: String, mount_id: String) -> bool:
+	return part_id == SalvageStore.SKID_ID and mount_id == SalvageStore.SKID_MOUNT and not is_instance_valid(mounted_skid) and is_instance_valid(core)
+
+func skid_mount_pose() -> Transform3D:
+	return core.global_transform * Transform3D(Basis.IDENTITY, SalvageStore.SKID_MOUNT_OFFSET)
+
+func fit_skid(item: RigidBody3D) -> void:
+	assert(can_fit_part(item.get_meta("part_id"), SalvageStore.SKID_MOUNT))
+	mounted_skid = item
+	var mount := Transform3D(Basis.IDENTITY,SalvageStore.SKID_MOUNT_OFFSET)
+	for child in item.get_children():
+		if child is Node3D:
+			mounted_nodes.append(child)
+			mounted_local.append(child.transform)
+			child.reparent(core,false)
+			child.transform = mount * mounted_local.back()
+	core.mass += item.mass
+
+func remove_skid(item: RigidBody3D) -> void:
+	assert(mounted_skid == item)
+	for i in mounted_nodes.size():
+		mounted_nodes[i].reparent(item,false)
+		mounted_nodes[i].transform = mounted_local[i]
+	core.mass -= item.mass
+	mounted_nodes.clear()
+	mounted_local.clear()
+	mounted_skid = null
