@@ -47,7 +47,7 @@ func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-prog
 	salvage = Salvage.new()
 	salvage.name = "YardSalvage"
 	yard.add_child(salvage)
-	salvage.bind(robot, save_path + ".salvage.json")
+	salvage.bind(robot, save_path + ".salvage.json", func() -> bool: return not data.completed.is_empty())
 	changed.emit()
 	return true
 
@@ -62,7 +62,9 @@ func _persist() -> void:
 
 func _profile() -> String:
 	var assist := roundi(clampf(_robot.assistance, 0.0, 1.0) * 100.0)
-	return str(assist) + (":skid" if is_instance_valid(_robot.mounted_skid) else "")
+	if not is_instance_valid(_robot.mounted_skid):
+		return str(assist)
+	return str(assist) + (":skid-serviced" if is_instance_valid(salvage) and salvage.skid_serviced() else ":skid")
 
 func _on_part_fitted(_part_id: String, _mount_id: String, _condition: float) -> void:
 	_setup_changed()
@@ -210,7 +212,7 @@ func display_text() -> String:
 	var west: int = data.bests.get("west:" + setup, 0)
 	var east: int = data.bests.get("east:" + setup, 0)
 	var best_text := "PB %s / %s • West %s | East %s" % [
-		"Skid fitted" if split.size() == 2 else "Bare wheel", split[0] + "% assist",
+		("Serviced skid" if split[1] == "skid-serviced" else "Skid fitted") if split.size() == 2 else "Bare wheel", split[0] + "% assist",
 		str(west) if west > 0 else "–", str(east) if east > 0 else "–"]
 	var legacy_west: int = data.bests.get("west:" + split[0] + ":legacy", 0)
 	var legacy_east: int = data.bests.get("east:" + split[0] + ":legacy", 0)

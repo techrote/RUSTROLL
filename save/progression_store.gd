@@ -36,7 +36,7 @@ static func normalize(data: Variant) -> Dictionary:
 		var fields: PackedStringArray = key.split(":")
 		# V1 did not record equipment identity. Keep its numeric PB in
 		# an explicitly unclassified bucket; never claim it was bare.
-		if fields.size() != 2 and (fields.size() != 3 or data.version != VERSION or fields[2] not in ["skid", "legacy"]):
+		if fields.size() != 2 and (fields.size() != 3 or data.version != VERSION or fields[2] not in ["skid", "skid-serviced", "legacy"]):
 			return {}
 		if not fields[0] in ROUTES or not _integer(fields[1].to_int(), 0, 100) or str(fields[1].to_int()) != fields[1] or not result.completed.has(fields[0]):
 			return {}

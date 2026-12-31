@@ -5,6 +5,11 @@ const Store = preload("res://save/salvage_store.gd")
 const PICK_REACH := 1.45
 const SHAPE_SIZE := Vector3(0.54, 0.34, 0.44)
 const SKID_SIZE := Vector3(0.68, 0.24, 0.42)
+# Full pad service restores actual contact stock, not merely a stat.
+const SERVICED_SKID_SIZE := Vector3(0.68, 0.30, 0.52)
+const SERVICE_COMPLETE := 1.0
+# Extend away from the chassis to preserve the original socket clearance.
+const SERVICED_SKID_OFFSET := Vector3(0, 0, 0.05)
 var robot: Node3D
 var body: RigidBody3D # Original roller alias retained for old test harness.
 var data: Dictionary # Original roller record alias.
@@ -15,12 +20,14 @@ var path: String
 var enabled := false
 var notice := ""
 var _checkpoint_ticks := 0
+var _service_access: Callable
 
-func bind(owner_robot: Node3D, save_path: String) -> bool:
+func bind(owner_robot: Node3D, save_path: String, service_access := Callable()) -> bool:
 	if enabled or not bodies.is_empty():
 		return false
 	robot = owner_robot
 	path = save_path
+	_service_access = service_access
 	var result := Store.read(path)
 	if not result.ok:
 		notice = result.reason + "; original preserved. Salvage unavailable."
@@ -55,6 +62,8 @@ func bind(owner_robot: Node3D, save_path: String) -> bool:
 		add_child(item)
 		bodies[id] = item
 		shapes[id] = shape
+		if id == Store.SKID_ID:
+			_set_skid_geometry()
 		_apply_record(id)
 	body = bodies[Store.ID]
 	enabled = true
@@ -185,11 +194,12 @@ func collect(id := "") -> bool:
 		return false
 	return _transfer(chosen,"carried",bodies[chosen].global_transform)
 
-func _clear(id: String, pose: Transform3D) -> bool:
+func _clear(id: String, pose: Transform3D, candidate: Shape3D = null) -> bool:
 	var item: RigidBody3D = bodies[id]
 	var check := PhysicsShapeQueryParameters3D.new()
-	check.shape = shapes[id]
-	check.transform = pose
+	check.shape = candidate if candidate != null else shapes[id]
+	var offset := SERVICED_SKID_OFFSET if id == Store.SKID_ID and (candidate != null or skid_serviced()) else Vector3.ZERO
+	check.transform = pose * Transform3D(Basis.IDENTITY,offset)
 	check.collision_mask = 1|2|4|8
 	check.exclude = [item.get_rid()]
 	check.margin = 0.03
@@ -220,6 +230,55 @@ func store_at_workshop() -> bool:
 		notice = "Workshop bay blocked."
 		return false
 	return _transfer(id,"stored",pose)
+
+## Only the exact owned installed pad changes after successful service. The
+## default worn pad retains the original geometry and its existing PB profile.
+func skid_serviced() -> bool:
+	return enabled and _part(Store.SKID_ID).condition >= SERVICE_COMPLETE
+
+func _set_skid_geometry() -> void:
+	var id := Store.SKID_ID
+	# Service is performed while parked; on restore this happens before fitting.
+	var size := SERVICED_SKID_SIZE if _part(id).condition >= SERVICE_COMPLETE else SKID_SIZE
+	var ratio := size / SKID_SIZE
+	var offset := SERVICED_SKID_OFFSET if _part(id).condition >= SERVICE_COMPLETE else Vector3.ZERO
+	shapes[id].size = size
+	bodies[id].get_node("Shape").position = offset
+	var visuals: Array[MeshInstance3D] = []
+	for child in bodies[id].get_children():
+		if child is MeshInstance3D:
+			visuals.append(child)
+	visuals[0].mesh.size = size
+	visuals[0].position = offset
+	visuals[1].mesh.size = Vector3(0.60, 0.12, 0.44) * ratio
+	visuals[1].position = Vector3(0,-0.06,0) * ratio + offset
+
+func service_available() -> bool:
+	return _service_access.is_valid() and _service_access.call() == true
+
+## L: physically park the worn skid in its matching bay using J, then service
+## from a grounded, stopped position. Free access after the first real
+## completed descent; no extra part identity or cross-file points transaction.
+func service_stored_skid() -> bool:
+	var id := Store.SKID_ID
+	if not enabled or _part(id).state != "stored" or skid_serviced() or not carried_id().is_empty() or not _near(id) or not robot.grounded or robot.core.linear_velocity.length()>0.8 or robot.core.angular_velocity.length()>1.0:
+		return false
+	if not service_available():
+		notice = "Skid service opens after your first banked descent. You can still reclaim or fit it."
+		return false
+	var serviced_shape := BoxShape3D.new()
+	serviced_shape.size = SERVICED_SKID_SIZE
+	var pose := Transform3D(Basis.IDENTITY,Store.workshop_slot(id))
+	if not _clear(id,pose,serviced_shape):
+		notice = "Service clearance blocked; the smaller pad remains unchanged."
+		return false
+	var next := _snapshot()
+	next.parts[Store.IDS.find(id)] = Store.record("stored",pose,SERVICE_COMPLETE,Vector3.ZERO,Vector3.ZERO,id)
+	if not _write(next):
+		return false
+	_set_skid_geometry()
+	notice = "Skid serviced: deeper, longer physical pad. G collect, then K fit."
+	return true
 
 ## Press K at rest to fit the carried skid or release the fitted one.
 ## Persist first, so failed writes leave mass, collider and custody unchanged.
@@ -274,7 +333,7 @@ func _physics_process(_delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()) or (event.physical_keycode == KEY_K and toggle_skid()):
+		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()) or (event.physical_keycode == KEY_K and toggle_skid()) or (event.physical_keycode == KEY_L and service_stored_skid()):
 			get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
@@ -289,6 +348,8 @@ func display_text() -> String:
 		var rec := _part(id)
 		var name_text := "Roller" if id == Store.ID else "Skid"
 		var detail := "K detach at rest" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		if id == Store.SKID_ID and rec.state == "stored" and not skid_serviced():
+			detail += " · L service at bay" if service_available() else " · Service after first descent"
 		lines.append("%s • %s · %.0f%% · %s" % [name_text,rec.state,rec.condition*100.0,detail])
 	if not notice.is_empty():
 		lines.append(notice)
