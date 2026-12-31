@@ -1,0 +1,185 @@
+extends Node
+## Only the actual yard marker and robot sample signals drive this run ledger.
+signal changed
+signal banked(route_id: String, points: int)
+signal shortcut_unlocked(shortcut_id: String)
+
+const Store = preload("res://save/progression_store.gd")
+const LIFT_PRICE := 30
+const ENTRY_Z := -62.0
+const MIN_FORWARD_M := 30.0
+const MAX_SAMPLE_STEP := 2.0
+
+var save_path := "user://rustroll-progression-v1.json"
+var data: Dictionary = Store.fresh()
+var save_ok := true
+var save_notice := ""
+var state := "Find the climb entry"
+var _has_entry := false
+var _has_summit := false
+var _run: Dictionary = {}
+var _pending: Dictionary = {}
+var _yard: Node3D
+var _robot: Node3D
+var _bound := false
+var _veto_frame := -1
+
+func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
+	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started"):
+		return false
+	_yard = yard
+	_robot = robot
+	save_path = custom_save_path
+	var loaded := Store.read(save_path)
+	save_ok = loaded.ok
+	if save_ok:
+		data = loaded.data
+	else:
+		save_notice = loaded.reason + "; original left untouched, this session cannot persist."
+	yard.marker_reached.connect(_on_marker)
+	robot.motion_sample.connect(_on_motion)
+	robot.recovery_started.connect(_on_recovery)
+	_bound = true
+	changed.emit()
+	return true
+
+func _persist() -> void:
+	if not save_ok:
+		return
+	var error := Store.write(save_path, data)
+	if error != OK:
+		save_notice = "Save write failed (%d); progress in memory only until retry." % error
+	else:
+		save_notice = ""
+
+func _profile() -> int:
+	return roundi(clampf(_robot.assistance, 0.0, 1.0) * 100.0)
+
+func _valid(snapshot: Dictionary) -> bool:
+	return snapshot.get("active", false) == true and typeof(snapshot.get("position")) == TYPE_VECTOR3 and typeof(snapshot.get("velocity")) == TYPE_VECTOR3 and snapshot.position.is_finite() and snapshot.velocity.is_finite() and typeof(snapshot.get("tick")) == TYPE_INT
+
+func _clear_attempt(message: String) -> void:
+	_has_entry = false
+	_has_summit = false
+	_run.clear()
+	_pending.clear()
+	state = message
+	changed.emit()
+
+func _on_recovery() -> void:
+	var frame := Engine.get_physics_frames()
+	_settle(frame)
+	_veto_frame = frame
+	_clear_attempt("Recovery: unbanked run forfeited; climb again")
+
+func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
+	var frame := Engine.get_physics_frames()
+	_settle(frame)
+	if not _valid(snapshot) or frame == _veto_frame or not _pending.is_empty():
+		return
+	# The markers are bidirectional overlap volumes. Only a forward crossing
+	# can start ascent, award an ascent, begin descent, or reach the finish.
+	if snapshot.velocity.z > -0.15:
+		return
+	if id == "yard_entry" and kind == "entry":
+		if _run.is_empty():
+			_has_entry = true
+			_has_summit = false
+			state = "Climb to the summit"
+			changed.emit()
+		return
+	if id == "yard_summit" and kind == "summit" and _has_entry and _run.is_empty():
+		_has_summit = true
+		if not data.summit_earned:
+			data.summit_earned = true
+			_persist()
+		state = "Summit earned; choose west or east chute"
+		changed.emit()
+		return
+	for route_id in Store.ROUTES:
+		if id == "yard_" + route_id + "_entry" and kind == "route_entry" and _has_summit and _run.is_empty():
+			_run = {"route": route_id, "profile": _profile(), "last_pos": snapshot.position,
+				"last_tick": snapshot.tick, "frontier_z": minf(snapshot.position.z, ENTRY_Z),
+				"meters": 0.0, "peak": 0.0, "grounded": 0}
+			_has_summit = false
+			state = "Descending " + route_id + " • finish to bank"
+			changed.emit()
+			return
+		if id == "yard_" + route_id + "_exit" and kind == "exit" and not _run.is_empty():
+			if _run.route != route_id or _run.meters < MIN_FORWARD_M or _run.grounded < 20 or _run.profile != _profile():
+				_clear_attempt("Invalid finish; climb again")
+				return
+			# Defer one physics frame so an overlapping recovery or bail can
+			# veto the exact same tick, regardless of callback order.
+			var points := floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0)
+			_pending = {"frame": frame, "route": route_id, "profile": _run.profile, "points": points}
+			state = "Finish reached; checking safe bank"
+			changed.emit()
+			return
+
+func _on_motion(snapshot: Dictionary) -> void:
+	_settle(Engine.get_physics_frames())
+	if _run.is_empty() or not _pending.is_empty() or not _valid(snapshot):
+		return
+	if _profile() != _run.profile:
+		_clear_attempt("Control profile changed; climb again")
+		return
+	if snapshot.tick <= _run.last_tick:
+		return
+	var prev: Vector3 = _run.last_pos
+	var pos: Vector3 = snapshot.position
+	# Samples must remain continuous. A discontinuity does not earn distance.
+	if snapshot.tick - _run.last_tick > 2 or pos.distance_to(prev) > MAX_SAMPLE_STEP:
+		_clear_attempt("Discontinuous route; climb again")
+		return
+	_run.last_tick = snapshot.tick
+	_run.last_pos = pos
+	# Only new furthest down-course progress counts; repeating stationary
+	# tricks or rocking back/forth cannot add points.
+	var new_z := minf(pos.z, _run.frontier_z)
+	if new_z < _run.frontier_z:
+		_run.meters += _run.frontier_z - new_z
+		_run.frontier_z = new_z
+	if snapshot.get("grounded", false):
+		_run.grounded += 1
+	_run.peak = maxf(_run.peak, snapshot.velocity.length())
+
+func _physics_process(_delta: float) -> void:
+	if _bound:
+		_settle(Engine.get_physics_frames())
+
+func _settle(frame: int) -> void:
+	if _pending.is_empty() or frame <= _pending.frame:
+		return
+	var earned: Dictionary = _pending.duplicate()
+	var valid: bool = earned.frame != _veto_frame
+	_clear_attempt("Return to the climb for another run")
+	if not valid:
+		return
+	var key := "%s:%d" % [earned.route, earned.profile]
+	data.balance = mini(Store.MAX_POINTS, data.balance + earned.points)
+	data.completed[earned.route] = mini(Store.MAX_POINTS, int(data.completed.get(earned.route, 0)) + 1)
+	data.bests[key] = maxi(int(data.bests.get(key, 0)), earned.points)
+	_persist()
+	state = "%s banked +%d • Return to climb" % [earned.route.capitalize(), earned.points]
+	banked.emit(earned.route, earned.points)
+	changed.emit()
+
+## For the world lane: only register purchase once real lift is provisioned.
+## Until then the HUD does not advertise an inert paid feature.
+func buy_available_shortcut(shortcut_id: String, actual_world_available: bool) -> bool:
+	if not actual_world_available or shortcut_id != Store.LIFT_ID or shortcut_id in data.unlocks or data.completed.is_empty() or data.balance < LIFT_PRICE:
+		return false
+	data.balance -= LIFT_PRICE
+	data.unlocks.append(shortcut_id)
+	_persist()
+	shortcut_unlocked.emit(shortcut_id)
+	changed.emit()
+	return true
+
+func display_text() -> String:
+	var progress := ""
+	if not _run.is_empty():
+		progress = "\n%.1f m new downhill | %.1f m/s peak" % [_run.meters, _run.peak]
+	return "Bank %d | Summit %s\n%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", state, progress,
+		("\n" + save_notice) if not save_notice.is_empty() else ""]
