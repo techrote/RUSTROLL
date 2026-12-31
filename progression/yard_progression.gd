@@ -7,6 +7,7 @@ signal shortcut_unlocked(shortcut_id: String)
 const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
 const LIFT_PRICE := 30
+const CIRCUIT_BONUS := 25
 const ENTRY_Z := -62.0
 const MIN_FORWARD_M := 30.0
 const MAX_SAMPLE_STEP := 2.0
@@ -183,12 +184,16 @@ func _settle(frame: int) -> void:
 	if not valid:
 		return
 	var key := "%s:%s" % [earned.route, earned.profile]
-	data.balance = mini(Store.MAX_POINTS, data.balance + earned.points)
+	var first_circuit: bool = data.completed.size() == 1 and not data.completed.has(earned.route)
+	var award := int(earned.points) + (CIRCUIT_BONUS if first_circuit else 0)
+	data.balance = mini(Store.MAX_POINTS, data.balance + award)
 	data.completed[earned.route] = mini(Store.MAX_POINTS, int(data.completed.get(earned.route, 0)) + 1)
 	data.bests[key] = maxi(int(data.bests.get(key, 0)), earned.points)
 	_persist()
 	state = "%s banked +%d • Return to climb" % [earned.route.capitalize(), earned.points]
-	banked.emit(earned.route, earned.points)
+	if first_circuit:
+		state = "%s banked +%d +%d Yard Circuit • Return to climb" % [earned.route.capitalize(), earned.points, CIRCUIT_BONUS]
+	banked.emit(earned.route, award)
 	changed.emit()
 
 ## For the world lane: only register purchase once real lift is provisioned.
@@ -218,6 +223,7 @@ func display_text() -> String:
 	var legacy_east: int = data.bests.get("east:" + split[0] + ":legacy", 0)
 	if legacy_west > 0 or legacy_east > 0:
 		best_text += " · Legacy setup W %s / E %s" % [str(legacy_west) if legacy_west > 0 else "–", str(legacy_east) if legacy_east > 0 else "–"]
-	return "Bank %d | Summit %s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", best_text, state, progress,
+	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
+	return "Bank %d | Summit %s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, best_text, state, progress,
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
