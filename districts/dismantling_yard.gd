@@ -12,6 +12,7 @@ var surfaces: Dictionary = {}
 var palette: Dictionary = {}
 var freight_lift: AnimatableBody3D
 var crane_bridge: AnimatableBody3D
+var maintenance_belts: Dictionary = {}
 
 func _ready() -> void:
 	_make_palette()
@@ -268,6 +269,7 @@ func _build() -> void:
 
 	_build_crane_graveyard()
 	_build_rustwash_drain()
+	_build_maintenance_belts()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -357,3 +359,51 @@ func _build_rustwash_drain() -> void:
 	_marker("yard_rustwash_perch","station",Vector3(46,3.7,-49.5),Vector3(11,2.3,2.0))
 	_marker("yard_rustwash_transfer","station",Vector3(46,2.6,-27),Vector3(11,2.5,2.0))
 	_marker("yard_rustwash_turn","station",Vector3(46,1.0,-2),Vector3(10,2.4,2.0))
+
+# The maintenance apron has a separate unscored conveyor workshop beyond the
+# spawn's rear edge. StaticBody3D surface velocity is applied by the physics
+# contact solver: the deck never changes pose, and there is no player script
+# applying velocity, attraction or a hidden movement override.
+func _build_maintenance_belts() -> void:
+	_deck("belt_approach", Vector3(0,0,10), Vector3(0,0,12), 9.0, "deck")
+	_deck("belt_turnaround", Vector3(0,0,25), Vector3(0,0,30), 9.0, "deck")
+	for side in [-1.0, 1.0]:
+		var lane := "belt_inbound" if side < 0.0 else "belt_outbound"
+		var lane_x: float = side * 2.2
+		var belt := _deck(lane, Vector3(lane_x,0,12), Vector3(lane_x,0,25), 4.25, "iron", false)
+		var grip := PhysicsMaterial.new()
+		grip.friction = 0.95
+		grip.rough = true
+		belt.physics_material_override = grip
+		belt.constant_linear_velocity = Vector3(0,0,side*2.4)
+		maintenance_belts[lane] = belt
+		# Ribbed metal conveyor visual, shallow tread strips on the real deck.
+		# Fixed arrows give direction without falsely animating a moving collider.
+		for i in range(0, 23):
+			var offset := -6.05 + i*0.55
+			_box(belt, Vector3(0,0.226,offset), Vector3(3.78,0.018,0.11), "grate")
+		for offset in [-4.5,0.0,4.5]:
+			for arm in [-1.0,1.0]:
+				var chevron := _box(belt, Vector3(arm*0.51,0.243,offset-side*0.34),
+					Vector3(1.18,0.027,0.21), "green" if side < 0.0 else "amber")
+				chevron.rotation.y = side*arm*0.57
+		for edge in [-1.0,1.0]:
+			_box(belt, Vector3(edge*2.01,0.222,0), Vector3(0.16,0.03,12.9), "rust")
+		# Two low physical outer gear housings leave the useful width of the
+		# actual deck free. The inner seam deliberately has no barrier.
+		var machine_x: float = side * 4.7
+		for z in [14.0,23.0]:
+			_solid("belt_motor_housing", Transform3D(Basis.IDENTITY,Vector3(machine_x,0.52,z)),
+				Vector3(0.62,1.04,1.55),"copper")
+			_box(self, Vector3(machine_x,1.08,z),Vector3(0.62,0.14,1.4),"green" if side<0.0 else "amber")
+	for z in [12.0,25.0]:
+		for x in [-5.1,5.1]:
+			_box(self,Vector3(x,2.2,z),Vector3(0.43,4.4,0.55),"rust")
+		_box(self,Vector3(0,4.4,z),Vector3(10.6,0.46,0.58),"iron")
+		_box(self,Vector3(0,4.11,z),Vector3(3.6,0.14,0.37),"amber")
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color("#edbd82")
+		lamp.light_energy = 1.1
+		lamp.omni_range = 8.0
+		lamp.position = Vector3(0,4.0,z)
+		add_child(lamp)
