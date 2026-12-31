@@ -201,9 +201,23 @@ func _settle(frame: int) -> void:
 func buy_available_shortcut(shortcut_id: String, actual_world_available: bool) -> bool:
 	if not actual_world_available or shortcut_id != Store.LIFT_ID or shortcut_id in data.unlocks or data.completed.is_empty() or data.balance < LIFT_PRICE:
 		return false
-	data.balance -= LIFT_PRICE
-	data.unlocks.append(shortcut_id)
-	_persist()
+	# A paid restoration is a durable transaction: the physical shuttle
+	# may depart only after both spend and unlock have been saved together.
+	# A failed write cannot charge the player or activate the mechanism.
+	if not save_ok:
+		save_notice = "Freight restoration refused: session save unavailable; original preserved."
+		changed.emit()
+		return false
+	var next: Dictionary = data.duplicate(true)
+	next.balance -= LIFT_PRICE
+	next.unlocks.append(shortcut_id)
+	var error := Store.write(save_path, next)
+	if error != OK:
+		save_notice = "Freight restoration write failed (%d); balance and lift unchanged. Retry F when save is writable." % error
+		changed.emit()
+		return false
+	data = next
+	save_notice = ""
 	shortcut_unlocked.emit(shortcut_id)
 	changed.emit()
 	return true
