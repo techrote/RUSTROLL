@@ -5,6 +5,7 @@ const Marker = preload("res://world/route_marker.gd")
 const FreightLift = preload("res://machinery/freight_lift.gd")
 const CraneBridge = preload("res://machinery/crane_bridge.gd")
 const SortingTurntable = preload("res://machinery/sorting_turntable.gd")
+const Weighbridge = preload("res://machinery/weighbridge.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -15,6 +16,7 @@ var freight_lift: AnimatableBody3D
 var crane_bridge: AnimatableBody3D
 var maintenance_belts: Dictionary = {}
 var sorting_turntable: StaticBody3D
+var weighbridge: Node3D
 
 func _ready() -> void:
 	_make_palette()
@@ -274,6 +276,7 @@ func _build() -> void:
 	_build_rustwash_drain()
 	_build_maintenance_belts()
 	_build_sorting_turntable()
+	_build_weighbridge()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -442,3 +445,36 @@ func _build_sorting_turntable() -> void:
 	lamp.omni_range = 12
 	lamp.position = Vector3(0,4.7,36.7)
 	add_child(lamp)
+
+
+# A separate unscored machine spur from the service-return road. The deck
+# physically yields under the wheel; its native axle and limited spring
+# keep the slope bounded. A catch road beneath is optional recovery.
+func _build_weighbridge() -> void:
+	_deck("weigh_approach",Vector3(12,0,27),Vector3(18.18,.75,27),6.0,"grate")
+	weighbridge = Weighbridge.new()
+	weighbridge.name = "Weighbridge"
+	weighbridge.position = Vector3(22,.57,27)
+	add_child(weighbridge)
+	# Lower receiver meets the loaded (downward) east end; the return
+	# road carries riders back rather than forcing a wrong-way high step.
+	_deck("weigh_exit",Vector3(25.5,.30,27),Vector3(32,0,27),6.0,"rust")
+	for x in [14.2,15.5,16.8]:
+		_box(self,Vector3(x,(x-12)/6.18*.75+.025,27),Vector3(.18,.035,2.2),"green")
+	_deck("weigh_far_pad",Vector3(32,0,23),Vector3(32,0,31),8.0,"deck")
+	# A separate ground-level catch return, outside the moving deck centre.
+	_deck("weigh_catch",Vector3(18,-1.15,27),Vector3(26,-1.15,27),8.0,"iron",false)
+	_deck("weigh_escape",Vector3(26,-1.15,30.7),Vector3(32,0,30.7),4.0,"deck",false)
+	_deck("weigh_service_return",Vector3(32,0,31),Vector3(32,0,36.7),7.0,"grate")
+	_deck("weigh_return_clear",Vector3(32,0,36.7),Vector3(15.5,.05,36.7),5.8,"deck")
+	for x in [17.4,26.6]:
+		for z in [23.45,30.55]:
+			_box(self,Vector3(x,2.45,z),Vector3(.46,4.9,.55),"iron")
+		_box(self,Vector3(x,4.85,27),Vector3(.58,.5,7.6),"rust")
+		_box(self,Vector3(x,4.46,27),Vector3(.35,.16,3.4),"amber")
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color("#d7b27d")
+		lamp.light_energy = 1.1
+		lamp.omni_range = 8.0
+		lamp.position=Vector3(x,4.25,27)
+		add_child(lamp)
