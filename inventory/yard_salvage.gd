@@ -8,6 +8,10 @@ const SKID_SIZE := Vector3(0.68, 0.24, 0.42)
 # Full pad service restores actual contact stock, not merely a stat.
 const SERVICED_SKID_SIZE := Vector3(0.68, 0.30, 0.52)
 const SERVICE_COMPLETE := 1.0
+# Deliberately severe compared with ordinary braking and shoe scraping.
+const BREAK_APPROACH_SPEED := 4.0
+const BREAK_SPEED_LOSS := 2.5
+const IMPACT_WEAR := 0.33
 # Extend away from the chassis to preserve the original socket clearance.
 const SERVICED_SKID_OFFSET := Vector3(0, 0, 0.05)
 var robot: Node3D
@@ -21,6 +25,8 @@ var enabled := false
 var notice := ""
 var _checkpoint_ticks := 0
 var _service_access: Callable
+var _previous_skid_velocity := Vector3.ZERO
+var _skid_sample_valid := false
 
 func bind(owner_robot: Node3D, save_path: String, service_access := Callable()) -> bool:
 	if enabled or not bodies.is_empty():
@@ -68,6 +74,7 @@ func bind(owner_robot: Node3D, save_path: String, service_access := Callable()) 
 	body = bodies[Store.ID]
 	enabled = true
 	robot.recovery_started.connect(checkpoint)
+	robot.recovery_started.connect(_forget_skid_sample)
 	return true
 
 func _part(id: String) -> Dictionary:
@@ -308,6 +315,62 @@ func toggle_skid() -> bool:
 	robot.part_fitted.emit(id,Store.SKID_MOUNT,_part(id).condition)
 	return true
 
+func _forget_skid_sample() -> void:
+	_skid_sample_valid = false
+
+## A severe actual deployed pad strike can shed the finite shoe. Only native
+## local-shape contact qualifies; a core/tyre collision or air braking cannot.
+## Prefer a nearby clear side release, never teleport to the workshop or
+## discard a part. Persist the condition/custody before touching the socket.
+func _check_skid_impact() -> void:
+	var id := Store.SKID_ID
+	if _part(id).state != "mounted" or not robot.is_active_player() or not robot.skid_deployed:
+		_forget_skid_sample()
+		return
+	var current: Vector3 = robot.core.linear_velocity
+	var previous := _previous_skid_velocity
+	var valid := _skid_sample_valid
+	_previous_skid_velocity = current
+	_skid_sample_valid = true
+	if not valid or not robot.get_motion_snapshot().skid_contact:
+		return
+	var approaching := previous.slide(Vector3.UP)
+	if approaching.length() < BREAK_APPROACH_SPEED:
+		return
+	var speed_loss := approaching.length() - current.dot(approaching.normalized())
+	if speed_loss < BREAK_SPEED_LOSS:
+		return
+	var heading: Vector3 = robot.heading
+	var right := heading.cross(Vector3.UP).normalized()
+	var pose := Transform3D.IDENTITY
+	var release_direction := Vector3.ZERO
+	var query := PhysicsShapeQueryParameters3D.new()
+	var worn := BoxShape3D.new()
+	worn.size = SKID_SIZE
+	query.shape = worn
+	query.collision_mask = 1|2|4|8
+	query.exclude = [bodies[id].get_rid()]
+	query.margin = 0.03
+	for direction in [right, -right, heading, -heading]:
+		pose = Transform3D(Basis.IDENTITY, robot.core.global_position + direction*1.30 + Vector3.UP*0.30)
+		query.transform = pose
+		if get_world_3d().direct_space_state.intersect_shape(query,1).is_empty():
+			release_direction = direction
+			break
+	if release_direction == Vector3.ZERO:
+		notice = "Skid impact: no safe local release space; pad retained."
+		return
+	var velocity := current.limit_length(8.0) + release_direction * 0.7
+	var next := _snapshot()
+	next.parts[Store.IDS.find(id)] = Store.record("loose",pose,maxf(0.0,_part(id).condition-IMPACT_WEAR),velocity,Vector3.ZERO,id)
+	if not _write(next):
+		return
+	_apply_record(id)
+	_set_skid_geometry()
+	_forget_skid_sample()
+	robot.part_detached.emit(id,pose,(velocity-current)*bodies[id].mass)
+	notice = "Rear skid shed in a hard strike. Recover the same damaged shoe at its impact site."
+
 func checkpoint() -> void:
 	if not enabled:
 		return
@@ -318,6 +381,7 @@ func checkpoint() -> void:
 func _physics_process(_delta: float) -> void:
 	if not enabled:
 		return
+	_check_skid_impact()
 	for id in Store.IDS:
 		if _part(id).state in ["stored","carried","mounted"]:
 			continue
@@ -347,7 +411,7 @@ func display_text() -> String:
 	for id in Store.IDS:
 		var rec := _part(id)
 		var name_text := "Roller" if id == Store.ID else "Skid"
-		var detail := "K detach at rest" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		var detail := "K detach at rest · Hard strikes can shed" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
 		if id == Store.SKID_ID and rec.state == "stored" and not skid_serviced():
 			detail += " · L service at bay" if service_available() else " · Service after first descent"
 		lines.append("%s • %s · %.0f%% · %s" % [name_text,rec.state,rec.condition*100.0,detail])
