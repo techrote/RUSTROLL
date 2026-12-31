@@ -83,7 +83,9 @@ func _build_room() -> void:
 	_block(Vector3(0, -0.35, -26.6), Vector3(10, 0.7, 4.2), 0.0, base)
 	# A side practice girder with two transfer heights; falling to the
 	# adjacent floor is recoverable, not hidden collision.
-	_block(Vector3(4.1, 0.13, -1.0), Vector3(1.35, 0.26, 7.0), 0.0, edge)
+	var practice_rail := _block(Vector3(4.1, 0.13, -1.0), Vector3(1.35, 0.26, 7.0), 0.0, edge)
+	practice_rail.add_to_group("rustroll_grind_surface")
+	practice_rail.set_meta("surface_id", "lab_practice_rail")
 	_block(Vector3(4.1, 0.37, -5.0), Vector3(1.35, 0.25, 1.0), 0.0, ramp)
 	_block(Vector3(4.1, 0.65, -6.8), Vector3(1.35, 0.28, 2.0), 0.0, edge)
 	# Floor edge strips are visible but not track guidance or scoring geometry.
@@ -97,7 +99,7 @@ func _process(_delta: float) -> void:
 	var s: Dictionary = robot.get_motion_snapshot()
 	if s.is_empty():
 		return
-	telemetry.text = "RUSTROLL | %s\nWASD / arrows drive • Q/E lean • Space hold/release hop • C slide • Shift brake • R recover\n%.2f m/s | %s | %s | charge %d%% | lean %.0f° | upright %.2f | axle %.1f rad/s" % [
+	telemetry.text = "RUSTROLL | %s\nWASD / arrows drive • Q/E lean • Space hold/release hop • C slide/grind • Shift brake • R recover\n%.2f m/s | %s | %s | charge %d%% | lean %.0f° | upright %.2f | axle %.1f rad/s" % [
 		("RAPIER VERIFIED" if backend.verified_rapier else "REFERENCE ONLY - NOT RAPIER"),
-		s.speed, ("contact" if s.grounded else "air"), ("slide" if s.sliding else "grip"), int(s.charge * 100.0),
+		s.speed, ("contact" if s.grounded else "air"), ("grind " + s.grind_surface if s.grinding else ("slide" if s.sliding else "grip")), int(s.charge * 100.0),
 		rad_to_deg(s.lean), s.upright, s.wheel_rate]

@@ -18,6 +18,12 @@ const ROLL_GRIP := 0.78
 const SLIDE_GRIP := 0.085
 const SLIDE_ENTRY_SPEED := 1.6
 const SLIDE_EXIT_SPEED := 0.9
+# Native rail contact assist. The tyre remains the contact surface in this
+# tranche; a separate deployable skid/mount is not yet implemented.
+const GRIND_GRIP := 0.035
+const GRIND_ENTRY_ALIGNMENT := 0.85
+const GRIND_EXIT_ALIGNMENT := 0.68
+const GRIND_GUIDE_LIMIT := 65.0
 var core: RigidBody3D
 var wheel: RigidBody3D
 var axle: HingeJoint3D
@@ -29,6 +35,9 @@ var charge := 0.0
 var hop_was_held := false
 var brake := false
 var sliding := false
+var grinding := false
+var grind_surface := ""
+var grind_guide_force := 0.0
 var command_slide := false
 var tyre_material: PhysicsMaterial
 var tilt := 0.0
@@ -189,11 +198,57 @@ func set_slide_input(held: bool) -> void:
 	command_slide = held
 
 func _set_sliding(value: bool) -> void:
-	if sliding == value:
-		return
 	sliding = value
+	if not sliding:
+		_clear_grind()
+	_update_grip()
+
+func _update_grip() -> void:
 	if is_instance_valid(tyre_material):
-		tyre_material.friction = SLIDE_GRIP if sliding else ROLL_GRIP
+		var friction := GRIND_GRIP if grinding else (SLIDE_GRIP if sliding else ROLL_GRIP)
+		if not is_equal_approx(tyre_material.friction, friction):
+			tyre_material.friction = friction
+
+func _clear_grind() -> void:
+	grinding = false
+	grind_surface = ""
+	grind_guide_force = 0.0
+
+func _update_grind(ground_hit: Dictionary) -> void:
+	# Both a downward top-face ray AND an actual native wheel contact on
+	# the very same rail are required. Nearby rails and side scrapes do not
+	# count. Alignment uses measured velocity, not the requested heading.
+	var was_grinding := grinding
+	var old_surface := grind_surface
+	_clear_grind()
+	if not sliding or ground_hit.is_empty():
+		_update_grip()
+		return
+	var surface := ground_hit.collider as Node3D
+	if not is_instance_valid(surface) or not surface.is_in_group("rustroll_grind_surface") or not surface in wheel.get_colliding_bodies():
+		_update_grip()
+		return
+	var surface_id := str(surface.get_meta("surface_id", ""))
+	var along := surface.global_basis.z.normalized()
+	var across := surface.global_basis.x.normalized()
+	var up := surface.global_basis.y.normalized()
+	var normal: Vector3 = ground_hit.normal
+	var v := wheel.linear_velocity
+	var tangent_velocity := v - up * v.dot(up)
+	var continuation := was_grinding and old_surface == surface_id
+	var threshold := GRIND_EXIT_ALIGNMENT if continuation else GRIND_ENTRY_ALIGNMENT
+	if surface_id.is_empty() or normal.dot(up) < 0.92 or tangent_velocity.length() < 0.9 or absf(tangent_velocity.normalized().dot(along)) < threshold:
+		_update_grip()
+		return
+	grinding = true
+	grind_surface = surface_id
+	# A capped centering/damping force only while already touching. It has
+	# no along-rail or upward component; it cannot carry over a gap.
+	var offset := (wheel.global_position - surface.global_position).dot(across)
+	var scalar := clampf(-offset * 125.0 - v.dot(across) * 26.0, -GRIND_GUIDE_LIMIT, GRIND_GUIDE_LIMIT) * assistance
+	grind_guide_force = scalar
+	wheel.apply_central_force(across * scalar)
+	_update_grip()
 
 func release_drive_input() -> void:
 	manual_input = false
@@ -261,6 +316,7 @@ func _physics_process(delta: float) -> void:
 	var slide_held := command_slide if manual_input else Input.is_action_pressed("slide")
 	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
 	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
+	_update_grind(ground_hit)
 	heading = heading.rotated(Vector3.UP, -steer * delta * lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1)))
 	heading.y = 0.0
 	heading = heading.normalized()
@@ -315,7 +371,8 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"sliding": sliding, "tyre_friction": tyre_material.friction,
+		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"grind_guide_force": grind_guide_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"recoveries": recoveries, "active": is_active_player()}
 
