@@ -274,6 +274,7 @@ func _build() -> void:
 
 	_build_crane_graveyard()
 	_build_rustwash_drain()
+	_build_spillrail()
 	_build_maintenance_belts()
 	_build_sorting_turntable()
 	_build_weighbridge()
@@ -478,3 +479,50 @@ func _build_weighbridge() -> void:
 		lamp.omni_range = 8.0
 		lamp.position=Vector3(x,4.25,27)
 		add_child(lamp)
+
+# A high east-side spillrail offers a deliberate grind departure into a
+# lower receiver, or a continuous narrow rail to the common return.
+# No new score gates; the lower road and catch remain physically walkable.
+func _build_spillrail() -> void:
+	_deck("spillrail_perch_link",Vector3(51,2.7,-49.5),Vector3(59,2.7,-49.5),6.2,"deck")
+	_deck("spillrail_launch",Vector3(59,2.7,-53),Vector3(59,2.7,-43),6.4,"grate")
+	var lead := _deck("spillrail_feed",Vector3(59,2.7,-43),Vector3(59,2.522727,-37),2.25,"rail",false)
+	lead.add_to_group("rustroll_grind_surface")
+	lead.set_meta("surface_id","yard_spillrail_main")
+	var rail := _deck("spillrail_main",Vector3(59,2.522727,-37),Vector3(59,2.05,-21),1.20,"rail",false)
+	rail.add_to_group("rustroll_grind_surface")
+	rail.set_meta("surface_id","yard_spillrail_main")
+	_deck("spillrail_runout",Vector3(59,2.05,-21),Vector3(59,.85,-10),3.5,"rust")
+	# Receiver is intentionally below the rail, not a flush invisible ramp.
+	# At x60.1 its inner lip is outside the narrow contact edge.
+	_deck("spillrail_receiver",Vector3(63.3,1.15,-42),Vector3(63.3,1.15,-21),6.4,"grate")
+	_deck("spillrail_receiver_fall",Vector3(63.3,1.15,-21),Vector3(63.3,.85,-10),6.4,"rust")
+	_deck("spillrail_merge",Vector3(61,.85,-10),Vector3(61,.85,-5),10.0,"deck")
+	_deck("spillrail_return",Vector3(61,.85,-5),Vector3(61,0,4),9.0,"grate")
+	_deck("spillrail_home",Vector3(65,0,4),Vector3(50,0,4),10.0,"deck")
+	# An unscored physical low catch below a botched departure.
+	_deck("spillrail_catch",Vector3(59,-.35,-43),Vector3(59,-.35,-10),11.4,"iron",false)
+	_deck("spillrail_escape",Vector3(56.1,-.35,-10),Vector3(56.1,.85,-5),3.8,"rust",false)
+	# Rail trunnions and channel walls make the departure window readable.
+	# Keep the rail-to-receiver gap clear of decorative or physical blockers.
+	for z in [-40.0,-34.0,-28.0,-22.0]:
+		var y: float = 2.7-(z+43.0)*.65/22.0
+		_box(self,Vector3(59,(y-.44-.35)*.5-.35,z),Vector3(.64,y-.44+.35,.85),"iron")
+		_box(self,Vector3(59,y-.51,z),Vector3(1.15,.17,.73),"rust")
+		_box(self,Vector3(60.38,1.18,z),Vector3(.33,.045,.76),"green")
+		_box(self,Vector3(66.36,1.18,z),Vector3(.28,.05,.9),"amber")
+		_solid("spillrail_outer_buffer",Transform3D(Basis.IDENTITY,Vector3(66.75,1.65,z)),Vector3(.35,1.0,3.1),"rust")
+		_box(self,Vector3(56.1,2.6,z),Vector3(.55,5.9,.63),"iron")
+		_box(self,Vector3(67.1,2.6,z),Vector3(.55,5.9,.63),"iron")
+		_box(self,Vector3(61.6,5.38,z),Vector3(11.6,.64,.65),"rust")
+		_box(self,Vector3(63.3,5.0,z),Vector3(2.9,.15,.42),"green")
+		var lamp := OmniLight3D.new()
+		lamp.light_color=Color("#d2dcad")
+		lamp.light_energy=1.05
+		lamp.omni_range=9.0
+		lamp.position=Vector3(63.3,4.8,z)
+		add_child(lamp)
+	# Entry amber and receiver green are actual authored choices, not a
+	# HUD-only route; the east receiver continues down into the old turn.
+	for z in [-46.5,-44.5]:
+		_box(self,Vector3(59,2.724,z),Vector3(2.0,.03,.17),"amber")
