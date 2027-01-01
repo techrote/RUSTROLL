@@ -31,6 +31,9 @@ const HOP_STANCE_LIMIT := 160.0
 # Optional game assistance: hold chassis heading against traction asymmetry
 # using only bounded changes to the two already-driven wheel demands.
 @export var heading_assist := false
+# Opt-in game handling: curved travel using the native motor pair plus spin.
+# Off preserves exclusive existing radial pair / spin commands.
+@export var curve_drive := false
 const HEADING_P := 3.0
 const HEADING_D := 0.8
 const HEADING_MAX_RATE := 3.0
@@ -40,6 +43,7 @@ var drive_active := false
 var heading_locked := false
 var heading_target := 0.0
 var heading_trim := 0.0
+var curve_active := false
 var hop_charging := false
 var hop_previous_stance := 0.0
 var hop_pulse_remaining := 0.0
@@ -354,8 +358,16 @@ func set_drive_command(planar: Vector3, yaw: float, brake := true) -> void:
 
 func _drive_rates(planar: Vector3, yaw: float) -> Vector3:
 	heading_trim = 0.0
+	curve_active = false
 	if not is_zero_approx(yaw):
 		heading_locked = false
+		if curve_drive and variable_stance and planar.length_squared() >= 0.0001:
+			# Retain the six-direction radial pair rather than inventing a new
+			# continuous steering model. Combine rotation in motor-rate space,
+			# then scale the complete demand uniformly to the motor limit.
+			var combined := radial_pair_rates(planar) + mixer(Vector3.ZERO, yaw)
+			curve_active = true
+			return combined / maxf(1.0, maxf(absf(combined.x), maxf(absf(combined.y), absf(combined.z))) / MAX_RATE)
 		return mixer(Vector3.ZERO, yaw)
 	var base := radial_pair_rates(planar)
 	if not heading_assist or not variable_stance or base.length_squared() < 0.0001:
@@ -379,6 +391,7 @@ func set_motor_rates(rates: Vector3, brake := true) -> void:
 	drive_active = false
 	heading_locked = false
 	heading_trim = 0.0
+	curve_active = false
 	requested = rates.clamp(Vector3.ONE * -MAX_RATE, Vector3.ONE * MAX_RATE)
 	brake_zero = brake
 
@@ -393,10 +406,12 @@ func _physics_process(dt: float) -> void:
 		if Input.is_physical_key_pressed(KEY_1):
 			heading_locked = false
 			heading_trim = 0.0
+			curve_active = false
 			requested = Vector3.ONE * 9.0
 		if Input.is_physical_key_pressed(KEY_2):
 			heading_locked = false
 			heading_trim = 0.0
+			curve_active = false
 			requested = Vector3(-9.0, 9.0, 0)
 		brake_zero = not Input.is_physical_key_pressed(KEY_C)
 		if variable_stance:
@@ -437,7 +452,7 @@ func get_motion_snapshot() -> Dictionary:
 		footprint[i] = _footprint(i)
 	return {"hop_status": hop_status(), "hop_count": hop_count, "hop_pulse_remaining": hop_pulse_remaining, "stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
 		"position": core.global_position, "velocity": core.linear_velocity,
-		"heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
+		"curve_active": curve_active, "heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
 		"support_contacts": support_contacts, "side_contacts": support_side_contacts,
 		"support_points": support_points, "support_projection": support_projection,
 		"support_margin": support_margin, "support_margin_valid": support_margin_valid,

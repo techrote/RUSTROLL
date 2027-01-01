@@ -70,15 +70,18 @@ func _set_course_mode(narrow: bool) -> void:
 func _spawn_crab(articulated: bool) -> void:
 	var relieved := false
 	var assisted := false
+	var curved := false
 	if is_instance_valid(robot):
 		relieved = robot.low_scrub
 		assisted = robot.heading_assist
+		curved = robot.curve_drive
 		remove_child(robot)
 		robot.queue_free()
 	robot = Crab.new()
 	robot.variable_stance = articulated
 	robot.low_scrub = relieved
 	robot.heading_assist = assisted
+	robot.curve_drive = curved
 	add_child(robot)
 func _mark(pos: Vector3, size: Vector3) -> void:
 	var mesh := MeshInstance3D.new()
@@ -149,8 +152,8 @@ func _process(delta: float) -> void:
 	_draw_support(s)
 	var support: Vector3i = s.support_contacts
 	var margin := ("%.2f m" % s.support_margin) if s.support_margin_valid else "not triangulated"
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
-		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
+		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", "ACTIVE" if s.curve_active else ("ON" if robot.curve_drive else "OFF"), s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 	telemetry.text += "\nN switches track (fresh spawn): %s" % ("NARROW SLOT" if narrow_course else "GRADE / LOW BEAM")
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
@@ -166,6 +169,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			robot.low_scrub = not robot.low_scrub
 		elif event.physical_keycode == KEY_H and is_instance_valid(robot):
 			robot.heading_assist = not robot.heading_assist
+		elif event.physical_keycode == KEY_J and is_instance_valid(robot):
+			robot.curve_drive = not robot.curve_drive
 		elif event.physical_keycode == KEY_G:
 			support_overlay_enabled = not support_overlay_enabled
 		elif event.physical_keycode == KEY_N and is_instance_valid(robot):
