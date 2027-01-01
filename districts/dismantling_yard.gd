@@ -295,6 +295,7 @@ func _build() -> void:
 	_build_banked_link()
 	_build_service_shutter_alley()
 	_build_bellows_return()
+	_build_swing_cargo_bay()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -829,3 +830,35 @@ func _build_bellows_return() -> void:
 		label.pixel_size=.008
 		label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
 		add_child(label)
+
+
+# Swing Cargo Bay: parallel inspection lane beside the west sorting gallery.
+# A suspended scrap cage is moved only by native contact and gravity.
+func _build_swing_cargo_bay() -> void:
+	_deck("swing_cargo_entry", Vector3(-27,1.05,-87), Vector3(-37,1.05,-87), 7.0, "grate")
+	_deck("swing_cargo_lane", Vector3(-37,1.05,-90), Vector3(-37,1.05,-65), 8.0, "deck")
+	_deck("swing_cargo_exit", Vector3(-37,1.05,-68), Vector3(-27,1.05,-68), 7.0, "grate")
+	var machine := preload("res://machinery/swing_cargo.gd").new()
+	machine.name = "SwingCargo"
+	machine.position = Vector3(-37,1.05,-79)
+	add_child(machine)
+	for z in [-85.,-82.,-76.,-73.]:
+		_box(self,Vector3(-37,1.077,z),Vector3(3.8,.025,.18),"amber" if z<-79 else "green")
+	for x in [-41.25,-32.75]:
+		_box(self,Vector3(x,3.25,-79),Vector3(.5,4.4,.58),"iron")
+	_box(self,Vector3(-37,5.25,-79),Vector3(9,.45,.7),"rust")
+	var label := Label3D.new()
+	label.name = "SwingCargoSign"
+	label.text = "SWING CARGO / KEEP CLEAR"
+	label.position = Vector3(-37,5.68,-79)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 48
+	label.pixel_size = .009
+	label.modulate = Color("#f1d39b")
+	add_child(label)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(-37,4.8,-79)
+	lamp.light_color = Color("#e4b47d")
+	lamp.light_energy = 1.4
+	lamp.omni_range = 10.
+	add_child(lamp)
