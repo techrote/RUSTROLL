@@ -152,7 +152,7 @@ func _process(delta: float) -> void:
 	_draw_support(s)
 	var support: Vector3i = s.support_contacts
 	var margin := ("%.2f m" % s.support_margin) if s.support_margin_valid else "not triangulated"
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\n7/8/9 recall wide/mid/narrow; fine adjust with Z/X\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
 		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", "ACTIVE" if s.curve_active else ("ON" if robot.curve_drive else "OFF"), s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 	telemetry.text += "\nN switches track (fresh spawn): %s" % ("NARROW SLOT" if narrow_course else "GRADE / LOW BEAM")
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -171,6 +171,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			robot.heading_assist = not robot.heading_assist
 		elif event.physical_keycode == KEY_J and is_instance_valid(robot):
 			robot.curve_drive = not robot.curve_drive
+		elif event.physical_keycode in [KEY_7, KEY_8, KEY_9] and is_instance_valid(robot):
+			# Fast stance *selection*, not fast stance motion: reuse the same
+			# finite, rate-limited native arms and charge/release guards.
+			robot.set_stance(float(event.physical_keycode - KEY_7) * 0.5)
 		elif event.physical_keycode == KEY_G:
 			support_overlay_enabled = not support_overlay_enabled
 		elif event.physical_keycode == KEY_N and is_instance_valid(robot):
