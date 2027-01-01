@@ -2,7 +2,8 @@ extends RefCounted
 ## Read-only service waypoint bearings. The route authority remains in the
 ## physical observers; these cues never steer, authorize, or score a run.
 const NavigationCue = preload("res://ui/navigation_cue.gd")
-const MODES := ["Auto", "Scrap", "Reclaimer", "Collector", "Freight"]
+const MODES := ["Auto", "Scrap", "Reclaimer", "Collector", "Freight", "Homeward"]
+const HomewardService=preload("res://progression/homeward_service.gd")
 const UNAVAILABLE := Vector3(INF, INF, INF)
 
 static func _live(node: Variant) -> bool:
@@ -49,8 +50,8 @@ static func span_target(yard: Node3D, index: int) -> Vector3:
 
 static func _bearing(robot: Node3D, point: Vector3, name_: String) -> String:
 	if not _live(robot) or not _live(robot.core) or not point.is_finite() or not robot.core.global_position.is_finite() or not robot.heading.is_finite():
-		return name_ + " • bearing unavailable"
-	return name_ + " • " + NavigationCue.target(robot.core.global_position, robot.heading, point)
+		return name_ + " â€¢ bearing unavailable"
+	return name_ + " â€¢ " + NavigationCue.target(robot.core.global_position, robot.heading, point)
 
 static func waypoint(yard: Node3D, robot: Node3D, service: String, stage: int, next_span := 0) -> String:
 	if not _live(yard):
@@ -75,6 +76,9 @@ static func waypoint(yard: Node3D, robot: Node3D, service: String, stage: int, n
 				0: return _bearing(robot, surface_target(yard, "countergrade_crest"), "Countergrade crest")
 				1: return _bearing(robot, span_target(yard, next_span), "Collector span %d" % (next_span + 1))
 				2, 3: return _bearing(robot, surface_target(yard, "reclaimer_return_turn"), "Catch (drive inward upright)" if stage == 3 else "Original Reclaimer catch")
+		"Homeward":
+			var name_:String=HomewardService.DECKS[mini(stage,HomewardService.DECKS.size()-1)]
+			return _bearing(robot,surface_target(yard,name_),name_.replace("_"," ").capitalize())
 		"Freight":
 			return _bearing(robot, surface_target(yard, "freight_lower_dock"), "Freight lower dock (F)")
 	return "Checking durable bank" if stage == 4 else "Bearing unavailable"

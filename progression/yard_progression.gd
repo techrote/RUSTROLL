@@ -16,6 +16,8 @@ const RECLAIMER_SERVICE_BONUS := 15
 const CollectorService = preload("res://progression/collector_service.gd")
 const DescentTricks = preload("res://progression/descent_tricks.gd")
 const COLLECTOR_SERVICE_BONUS := 20
+const HomewardService=preload("res://progression/homeward_service.gd")
+const HOMEWARD_BONUS:=20
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
 const VERSATILITY_BONUS := 15
@@ -49,6 +51,8 @@ var _reclaimer := ReclaimerService.new()
 var _reclaimer_held := false
 var _collector := CollectorService.new()
 var _collector_held := false
+var _homeward:=HomewardService.new()
+var _homeward_held:=false
 var _tricks := DescentTricks.new()
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
@@ -124,10 +128,12 @@ func _on_recovery() -> void:
 	_settle_service(frame)
 	_settle_reclaimer(frame)
 	_settle_collector(frame)
+	_settle_homeward(frame)
 	_veto_frame = frame
 	_scrap_service.reset()
 	_reclaimer.reset()
 	_collector.reset()
+	_homeward.reset()
 	_clear_attempt("Recovery: accepted finish retained; U retry bank" if not _bank_retry.is_empty() else "Recovery: unbanked run forfeited; climb again")
 
 func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
@@ -162,7 +168,7 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 				"last_tick": snapshot.tick, "frontier_z": minf(snapshot.position.z, ENTRY_Z),
 				"meters": 0.0, "peak": 0.0, "grounded": 0}
 			_has_summit = false
-			state = "Descending " + route_id + " • finish to bank"
+			state = "Descending " + route_id + " â€¢ finish to bank"
 			changed.emit()
 			return
 		if id == "yard_" + route_id + "_exit" and kind == "exit" and not _run.is_empty():
@@ -184,12 +190,15 @@ func _on_motion(snapshot: Dictionary) -> void:
 	_settle_service(frame)
 	_settle_reclaimer(frame)
 	_settle_collector(frame)
+	_settle_homeward(frame)
 	if save_ok and not data.completed.is_empty() and Store.SCRAP_SERVICE_ID not in data.unlocks and not _service_held and frame != _veto_frame and _valid(snapshot):
 		_scrap_service.observe(_yard, _robot, snapshot, frame)
 	if save_ok and Store.SCRAP_SERVICE_ID in data.unlocks and Store.RECLAIMER_SERVICE_ID not in data.unlocks and not _reclaimer_held and frame != _veto_frame and _valid(snapshot):
 		_reclaimer.observe(_yard, _robot, snapshot, frame)
 	if save_ok and Store.RECLAIMER_SERVICE_ID in data.unlocks and Store.COLLECTOR_SERVICE_ID not in data.unlocks and not _collector_held and frame != _veto_frame and _valid(snapshot):
 		_collector.observe(_yard, _robot, snapshot, frame)
+	if save_ok and not data.completed.is_empty() and Store.HOMEWARD_SERVICE_ID not in data.unlocks and not _homeward_held and _run.is_empty() and _pending.is_empty() and _bank_retry.is_empty() and frame!=_veto_frame and _valid(snapshot):
+		_homeward.observe(_yard,_robot,snapshot,frame)
 	if _run.is_empty() or not _pending.is_empty() or not _valid(snapshot):
 		return
 	if _profile() != _run.profile:
@@ -224,6 +233,7 @@ func _physics_process(_delta: float) -> void:
 		_settle_service(frame)
 		_settle_reclaimer(frame)
 		_settle_collector(frame)
+		_settle_homeward(frame)
 
 func _settle_service(frame: int) -> void:
 	if _scrap_service.finish_frame < 0 or frame <= _scrap_service.finish_frame:
@@ -334,6 +344,31 @@ func _collector_text() -> String:
 		return "Collector route: certify Reclaimer first"
 	return "Collector (+%d): %s" % [COLLECTOR_SERVICE_BONUS, _collector.description()]
 
+## One-time homeward reward, independent of route PBs and equipment.
+func _settle_homeward(frame:int)->void:
+	if _homeward.finish_frame<0 or frame<=_homeward.finish_frame:return
+	if _homeward.finish_frame!=_veto_frame:_homeward_held=true
+	_homeward.reset()
+	if _homeward_held:_retry_homeward()
+
+func _retry_homeward()->bool:
+	if not _homeward_held or not _bank_retry.is_empty() or not save_ok or data.completed.is_empty() or Store.HOMEWARD_SERVICE_ID in data.unlocks:return false
+	var next:Dictionary=data.duplicate(true)
+	next.balance=mini(Store.MAX_POINTS,next.balance+HOMEWARD_BONUS)
+	next.unlocks.append(Store.HOMEWARD_SERVICE_ID)
+	var error:=Store.write(save_path,next)
+	if error!=OK:
+		save_notice="Homeward accepted; U retries when save is writable."
+		changed.emit();return false
+	data=next;_homeward_held=false;save_notice=""
+	changed.emit();return true
+
+func _homeward_text()->String:
+	if Store.HOMEWARD_SERVICE_ID in data.unlocks:return "Homeward: certified (+%d once)" % HOMEWARD_BONUS
+	if _homeward_held:return "Homeward accepted; U retry bank"
+	if data.completed.is_empty():return "Homeward: bank a descent first"
+	return "Homeward (+%d): %s" % [HOMEWARD_BONUS,_homeward.description()]
+
 ## The same route must be physically completed with both bare and fitted
 ## equipment. Assistance variants and serviced/unserviced skids are not
 ## separate families; historical unclassified V1 PBs prove neither.
@@ -375,7 +410,7 @@ func _settle(frame: int) -> void:
 func retry_pending_bank() -> bool:
 	if _bank_retry.is_empty():
 		return false
-	state = "%s finish accepted • U retry bank before quitting" % _bank_retry.route.capitalize()
+	state = "%s finish accepted â€¢ U retry bank before quitting" % _bank_retry.route.capitalize()
 	if not save_ok:
 		save_notice = "Bank held in memory: original session save unavailable; preserved. This session cannot persist."
 		changed.emit()
@@ -392,11 +427,11 @@ func retry_pending_bank() -> bool:
 	_last_bank_breakdown = {"route":receipt.route,"points":receipt.points, "breakdown":receipt.breakdown,
 		"credited":receipt.credited,"circuit":receipt.circuit,"versatile":receipt.versatile}
 	save_notice = ""
-	state = "%s banked +%d • Return to climb" % [receipt.route.capitalize(), receipt.points]
+	state = "%s banked +%d â€¢ Return to climb" % [receipt.route.capitalize(), receipt.points]
 	if receipt.circuit:
-		state = "%s banked +%d +%d Yard Circuit • Return to climb" % [receipt.route.capitalize(), receipt.points, CIRCUIT_BONUS]
+		state = "%s banked +%d +%d Yard Circuit â€¢ Return to climb" % [receipt.route.capitalize(), receipt.points, CIRCUIT_BONUS]
 	if receipt.versatile:
-		state = "%s banked +%d +%d Equipment Mastery • Return to climb" % [receipt.route.capitalize(), receipt.points, VERSATILITY_BONUS]
+		state = "%s banked +%d +%d Equipment Mastery â€¢ Return to climb" % [receipt.route.capitalize(), receipt.points, VERSATILITY_BONUS]
 	banked.emit(receipt.route, receipt.award)
 	changed.emit()
 	return true
@@ -414,6 +449,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif _collector_held:
 			_retry_collector()
+			get_viewport().set_input_as_handled()
+		elif _homeward_held:
+			_retry_homeward()
 			get_viewport().set_input_as_handled()
 
 ## For the world lane: only register purchase once real lift is provisioned.
@@ -483,7 +521,7 @@ func service_navigation_text(mode := "Auto") -> String:
 		return "Track: save unavailable; service credit disabled"
 	if not _bank_retry.is_empty() or not _pending.is_empty():
 		return "Track: resolve descent bank first"
-	if _service_held or _reclaimer_held or _collector_held:
+	if _service_held or _reclaimer_held or _collector_held or _homeward_held:
 		return "Track: service accepted; U retries bank"
 	if data.completed.is_empty():
 		return "Track: bank a descent first"
@@ -494,7 +532,9 @@ func service_navigation_text(mode := "Auto") -> String:
 		# Do not redirect a started physical service to an optional purchase.
 		# Stage zero can arm while far away; only a subsequent witnessed
 		# stage establishes an in-progress service.
-		if Store.SCRAP_SERVICE_ID not in data.unlocks and _scrap_service.stage > 0:
+		if Store.HOMEWARD_SERVICE_ID not in data.unlocks and _homeward.next_index>0:
+			selected="Homeward"
+		elif Store.SCRAP_SERVICE_ID not in data.unlocks and _scrap_service.stage > 0:
 			selected = "Scrap"
 		elif Store.SCRAP_SERVICE_ID in data.unlocks and Store.RECLAIMER_SERVICE_ID not in data.unlocks and _reclaimer.stage > 0:
 			selected = "Reclaimer"
@@ -508,6 +548,8 @@ func service_navigation_text(mode := "Auto") -> String:
 			selected = "Reclaimer"
 		elif Store.COLLECTOR_SERVICE_ID not in data.unlocks:
 			selected = "Collector"
+		elif Store.HOMEWARD_SERVICE_ID not in data.unlocks:
+			selected="Homeward"
 		else:
 			return "Track: service passport complete; select practice with P"
 	var stage := 0
@@ -528,16 +570,19 @@ func service_navigation_text(mode := "Auto") -> String:
 			certified = Store.COLLECTOR_SERVICE_ID in data.unlocks
 			stage = 0 if certified else _collector.stage
 			next_span = _collector.next_span
+		"Homeward":
+			certified=Store.HOMEWARD_SERVICE_ID in data.unlocks
+			stage=0 if certified else _homeward.next_index
 		"Freight":
 			if not is_instance_valid(_yard.freight_lift):
 				return "Track Freight: unavailable"
 			if Store.LIFT_ID in data.unlocks:
-				return "Track Freight: restored • " + ServiceNavigation.waypoint(_yard, _robot, selected, stage)
+				return "Track Freight: restored â€¢ " + ServiceNavigation.waypoint(_yard, _robot, selected, stage)
 			if data.balance < LIFT_PRICE:
 				return "Track Freight: %d/%d banked; earn another descent" % [data.balance, LIFT_PRICE]
 		_:
 			return "Track: unavailable"
-	var prefix := "Track " + selected + (": certified practice • " if certified else ": ")
+	var prefix := "Track " + selected + (": certified practice â€¢ " if certified else ": ")
 	return prefix + ServiceNavigation.waypoint(_yard, _robot, selected, stage, next_span)
 
 ## Freeze the same authoritative run values used by the score observer.
@@ -589,7 +634,7 @@ func passport_text(across_assists:bool=false) -> String:
 		return "PB passport unavailable: session save unreadable; original preserved."
 	var assist:=roundi(clampf(_robot.assistance,0.0,1.0)*100.0)
 	var filter_assist:int=-1 if across_assists else assist
-	var lines:Array[String]=["Bank %d | PB passport — %s"%[data.balance,"best by equipment across assists" if across_assists else "exact %d%% assist"%assist]]
+	var lines:Array[String]=["Bank %d | PB passport â€” %s"%[data.balance,"best by equipment across assists" if across_assists else "exact %d%% assist"%assist]]
 	lines.append("Across-assist scores carry their own aid %; not head-to-head." if across_assists else "Only this assistance setting; compare like-for-like equipment.")
 	lines.append("Only banked PBs; pending/held results excluded. Legacy equipment unknown.")
 	for route_name in Store.ROUTES:
@@ -607,7 +652,7 @@ func active_descent_text() -> String:
 	var route: String = _run.route
 	var heading := "%s descent | Bank %d" % [route.capitalize(), data.balance]
 	if not _pending.is_empty():
-		return heading + "\nFinish pending — not credited\n" + descent_receipt_text()
+		return heading + "\nFinish pending â€” not credited\n" + descent_receipt_text()
 	var best: int = data.bests.get("%s:%s" % [route, _run.profile], 0)
 	var distance_left := maxf(0.0, MIN_FORWARD_M - float(_run.meters))
 	var support_left := maxi(0, MIN_GROUNDED_SAMPLES - int(_run.grounded))
@@ -618,14 +663,14 @@ func active_descent_text() -> String:
 		# Round up rather than show zero while just below the exact limit.
 		goal = "Finish requirements: %.1f m forward + %d support samples left" % [ceilf(distance_left * 10.0) / 10.0, support_left]
 	else:
-		goal = "Motion requirements met — cross matching finish forward"
+		goal = "Motion requirements met â€” cross matching finish forward"
 	var tricks := "Grind %s | Hop landing %s | Trick bonus +%d" % [
 		"earned" if _tricks.earned_grind else "+6",
 		"earned" if _tricks.earned_landing else "+5", _tricks.points()]
 	var text := "%s\n%.1f m progress | %.1f m/s peak\nScore est %d (not banked) | PB %s\n%s\n%s\n%s" % [
-		heading, _run.meters, _run.peak, _estimated_points(), str(best) if best > 0 else "–", goal, navigation_text(), tricks]
+		heading, _run.meters, _run.peak, _estimated_points(), str(best) if best > 0 else "â€“", goal, navigation_text(), tricks]
 	if not save_ok:
-		text += "\nSave unavailable — this session cannot credit"
+		text += "\nSave unavailable â€” this session cannot credit"
 	return text
 
 func display_text() -> String:
@@ -638,19 +683,19 @@ func display_text() -> String:
 	var split := setup.split(":")
 	var west: int = data.bests.get("west:" + setup, 0)
 	var east: int = data.bests.get("east:" + setup, 0)
-	var best_text := "PB %s / %s • West %s | East %s" % [
+	var best_text := "PB %s / %s â€¢ West %s | East %s" % [
 		("Serviced skid" if split[1] == "skid-serviced" else "Skid fitted") if split.size() == 2 else "Bare wheel", split[0] + "% assist",
-		str(west) if west > 0 else "–", str(east) if east > 0 else "–"]
+		str(west) if west > 0 else "â€“", str(east) if east > 0 else "â€“"]
 	var legacy_west: int = data.bests.get("west:" + split[0] + ":legacy", 0)
 	var legacy_east: int = data.bests.get("east:" + split[0] + ":legacy", 0)
 	if legacy_west > 0 or legacy_east > 0:
-		best_text += " · Legacy setup W %s / E %s" % [str(legacy_west) if legacy_west > 0 else "–", str(legacy_east) if legacy_east > 0 else "–"]
-	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
+		best_text += " Â· Legacy setup W %s / E %s" % [str(legacy_west) if legacy_west > 0 else "â€“", str(legacy_east) if legacy_east > 0 else "â€“"]
+	var circuit := "Yard Circuit: %d/2 distinct descents â€¢ %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
 	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
 		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
 	var receipt := descent_receipt_text()
 	if not receipt.is_empty():
 		progress += "\n" + receipt
-	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), _reclaimer_text(), ("\n" + _collector_text() + progress),
+	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), _reclaimer_text(), ("\n" + _collector_text() + "\n" + _homeward_text() + progress),
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
