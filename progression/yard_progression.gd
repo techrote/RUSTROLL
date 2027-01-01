@@ -6,6 +6,7 @@ signal shortcut_unlocked(shortcut_id: String)
 
 const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
+const NavigationCue = preload("res://ui/navigation_cue.gd")
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
 const VERSATILITY_BONUS := 15
@@ -142,7 +143,7 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 				return
 			# Defer one physics frame so an overlapping recovery or bail can
 			# veto the exact same tick, regardless of callback order.
-			var points := floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0)
+			var points := _estimated_points()
 			_pending = {"frame": frame, "route": route_id, "profile": _run.profile, "points": points}
 			state = "Finish reached; checking safe bank"
 			changed.emit()
@@ -282,10 +283,39 @@ func sorting_reverse_available() -> bool:
 func sorting_operator() -> Node3D:
 	return _robot if _bound and is_instance_valid(_robot) else null
 
+## Read only: stage and score cues must follow the actual marker/run authority.
+## A bearing points toward a real marker, not a collision-free path.
+func _marker_bearing(id: String) -> String:
+	if not _bound or not is_instance_valid(_yard) or not is_instance_valid(_robot) or not is_instance_valid(_robot.core):
+		return "unavailable"
+	var marker: Variant = _yard.markers.get(id)
+	if not is_instance_valid(marker):
+		return "unavailable"
+	return NavigationCue.target(_robot.core.global_position, _robot.heading, marker.global_position)
+
+func navigation_text() -> String:
+	if not _bank_retry.is_empty():
+		return "Bank held; U retry before another climb"
+	if not _pending.is_empty():
+		return "Finish pending; checking safe bank"
+	if not _run.is_empty():
+		return "%s finish bearing: %s" % [_run.route.capitalize(), _marker_bearing("yard_" + _run.route + "_exit")]
+	if _has_summit:
+		return "Chute bearings: W %s | E %s" % [_marker_bearing("yard_west_entry"), _marker_bearing("yard_east_entry")]
+	if _has_entry:
+		return "Summit bearing: " + _marker_bearing("yard_summit")
+	return "Climb entry bearing: " + _marker_bearing("yard_entry")
+
+func _estimated_points() -> int:
+	if _run.is_empty():
+		return 0
+	return floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0)
+
 func display_text() -> String:
 	var progress := ""
 	if not _run.is_empty():
-		progress = "\n%.1f m new downhill | %.1f m/s peak" % [_run.meters, _run.peak]
+		var same_profile_best: int = data.bests.get("%s:%s" % [_run.route, _run.profile], 0)
+		progress = "\n%.1f m | %.1f m/s peak | Score est %d (not banked; PB %s)" % [_run.meters, _run.peak, _estimated_points(), str(same_profile_best) if same_profile_best > 0 else "-"]
 	var setup := _profile()
 	var split := setup.split(":")
 	var west: int = data.bests.get("west:" + setup, 0)
@@ -300,6 +330,6 @@ func display_text() -> String:
 	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
 	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
 		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
-	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, progress,
+	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), progress,
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]

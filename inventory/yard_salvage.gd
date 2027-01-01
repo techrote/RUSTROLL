@@ -2,6 +2,7 @@ extends Node3D
 ## Two finite authored identities, one carry slot, two actual workshop bays.
 ## Existing finite skid identity can transfer into the robot’s physical socket.
 const Store = preload("res://save/salvage_store.gd")
+const NavigationCue = preload("res://ui/navigation_cue.gd")
 const PICK_REACH := 1.45
 const SHAPE_SIZE := Vector3(0.54, 0.34, 0.44)
 const SKID_SIZE := Vector3(0.68, 0.24, 0.42)
@@ -196,19 +197,7 @@ func _near(id: String) -> bool:
 
 # Bearing relative to the driven heading, never the rolling core's orientation.
 func _target_cue(target: Vector3) -> String:
-	var delta: Vector3 = target - robot.core.global_position
-	var flat := delta.slide(Vector3.UP)
-	var forward: Vector3 = robot.heading.slide(Vector3.UP).normalized()
-	if forward.length_squared() < 0.01:
-		forward = Vector3.FORWARD
-	var directions := ["ahead","front-right","right","back-right","behind","back-left","left","front-left"]
-	var direction := "here"
-	if flat.length() >= 0.15:
-		var sector := posmod(roundi(atan2(flat.dot(forward.cross(Vector3.UP)),flat.dot(forward))/(PI/4.0)),8)
-		direction = directions[sector]
-	if absf(delta.y) > 1.0:
-		direction += " above" if delta.y > 0.0 else " below"
-	return "%.1f m %s" % [delta.length(),direction]
+	return NavigationCue.target(robot.core.global_position, robot.heading, target)
 
 func _pickup_hint(id: String) -> String:
 	if not carried_id().is_empty():
