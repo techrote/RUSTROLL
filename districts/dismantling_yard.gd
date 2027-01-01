@@ -299,6 +299,7 @@ func _build() -> void:
 	_build_roller_bridge()
 	_build_solvent_wash()
 	_build_transfer_gap()
+	_build_kiln_chicane()
 	_build_route_wayfinding()
 
 func _build_crane_graveyard() -> void:
@@ -1003,6 +1004,50 @@ func _build_transfer_gap() -> void:
 		lamp.light_energy=1.1
 		lamp.omni_range=8.
 		add_child(lamp)
+
+
+# Kiln Chicane: a compact covered slalom linking the raised countergrade road
+# to the existing Spillrail home apron. The alternating
+# walls are actual colliders. Both the old road and open bypass remain intact.
+func _build_kiln_chicane() -> void:
+	_deck("kiln_entry_lip",Vector3(56,.9,25.2),Vector3(56,.9,23.98),5.0,"grate")
+	_deck("kiln_entry",Vector3(56,.9,23.98),Vector3(56,0,21.98),5.0,"grate")
+	_deck("kiln_slalom",Vector3(56,0,22.8),Vector3(56,0,11),10.6,"rust",false)
+	# A visibly raised narrow crest crosses the retained Spillrail terrace
+	# curb. The old curb still closes all other portions of that edge.
+	_deck("kiln_curb_rise",Vector3(54.4,0,16.9),Vector3(54.4,.66,13.8),2.70,"grate")
+	_deck("kiln_curb_crest",Vector3(54.4,.66,13.8),Vector3(54.4,.66,12.6),2.70,"deck")
+	_deck("kiln_curb_down",Vector3(54.4,.66,12.6),Vector3(54.4,0,9.5),3.60,"grate")
+	# Alternate open passages through two fixed barriers.
+	_solid("kiln_west_baffle",Transform3D(Basis.IDENTITY,Vector3(53.75,.67,20.65)),Vector3(5.7,1.34,.52),"iron")
+	_solid("kiln_east_baffle",Transform3D(Basis.IDENTITY,Vector3(58.50,.67,15.05)),Vector3(5.2,1.34,.52),"iron")
+	for x in [50.82,61.18]:
+		_solid("kiln_guard_"+str(x),Transform3D(Basis.IDENTITY,Vector3(x,.43,16.70)),Vector3(.24,.86,8.55),"iron")
+	# The sign and colored edges expose the alternating openings before entry.
+	for z in [20.65,15.05]:
+		var left:bool=z>18.
+		var x:float=58.8 if left else 54.4
+		for t in [-.65,0.,.65]:
+			if left:
+				_box(self,Vector3(x+t,.018,z),Vector3(.43,.024,1.45),"green")
+			else:
+				_box(surfaces.kiln_curb_rise.body,Vector3(t,.224,0),Vector3(.43,.024,1.45),"green")
+		_box(self,Vector3(53.75 if left else 58.5,1.37,z),Vector3(5.65 if left else 5.15,.05,.30),"amber")
+		for side in [-1.,1.]:
+			_box(self,Vector3(56.+side*5.47,2.12,z),Vector3(.27,4.24,.47),"rust")
+		_box(self,Vector3(56,4.24,z),Vector3(11.18,.36,.55),"iron")
+		var lamp:=OmniLight3D.new()
+		lamp.position=Vector3(x,3.82,z)
+		lamp.light_color=Color("#c2d9b0")
+		lamp.light_energy=1.05
+		lamp.omni_range=7.0
+		add_child(lamp)
+	var stencil=preload("res://world/yard_wayfinding.gd")
+	for spec in [["KilnEntry","kiln_entry_lip",.34,true,"KILN / SLALOM",Color("#edba58")],["KilnCrest","kiln_curb_rise",.18,true,"H OVERDRIVE / CREST",Color("#edba58")],["KilnHome","kiln_curb_down",.64,true,"SPILLRAIL / HOME",Color("#b5e0b3")]]:
+		var sign=stencil.new()
+		sign.name=spec[0]
+		add_child(sign)
+		sign.configure(spec[0],spec[1],surfaces[spec[1]],spec[2],0.,spec[3],spec[4],spec[5])
 
 
 # Repeated visual language at decision points: yellow climb/skill,
