@@ -92,9 +92,15 @@ func _process(delta: float) -> void:
 	_camera_follow(delta)
 	var s: Dictionary = robot.get_motion_snapshot()
 	var c: Array = s.wheel_contacts
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nS: low clearance service gate; lower with Z, T/H assist experiments\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
-		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nS: low clearance gate; lower with Z. Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
+		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
+		if event.pressed:
+			robot.begin_hop_charge()
+		else:
+			robot.release_hop_charge()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R:
 			get_tree().reload_current_scene()
@@ -104,3 +110,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			robot.heading_assist = not robot.heading_assist
 		elif event.physical_keycode == KEY_V and is_instance_valid(robot):
 			_spawn_crab(not robot.variable_stance)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and is_instance_valid(robot):
+		robot.cancel_hop_charge()

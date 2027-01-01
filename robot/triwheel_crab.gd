@@ -18,6 +18,11 @@ const STANCE_GAIN := 220.0
 const STANCE_DAMP := 26.0
 const STANCE_I_GAIN := 100.0
 const STANCE_TORQUE_LIMIT := 65.0
+const HOP_PULSE_SECONDS := 0.55
+const HOP_STANCE_RATE := 18.0
+const HOP_STANCE_GAIN := 500.0
+const HOP_STANCE_DAMP := 8.0
+const HOP_STANCE_LIMIT := 160.0
 @export var low_scrub := false
 @export var variable_stance := false
 # Optional game assistance: hold chassis heading against traction asymmetry
@@ -32,6 +37,10 @@ var drive_active := false
 var heading_locked := false
 var heading_target := 0.0
 var heading_trim := 0.0
+var hop_charging := false
+var hop_previous_stance := 0.0
+var hop_pulse_remaining := 0.0
+var hop_count := 0
 var stance_target := (CANT - STANCE_WIDE) / (STANCE_NARROW - STANCE_WIDE)
 var stance_control := stance_target
 var stance_torques := Vector3.ZERO
@@ -165,8 +174,61 @@ func _build() -> void:
 		wheels.append(wheel)
 
 func set_stance(value: float) -> void:
-	if variable_stance and is_finite(value):
+	if variable_stance and is_finite(value) and not hop_charging and hop_pulse_remaining <= 0.0:
 		stance_target = clampf(value, 0.0, 1.0)
+
+# A discrete, opt-in game spring-hop: a supported charge lowers the real
+# articulated arms; release briefly changes their existing paired torques.
+# There is no direct impulse, position write, gravity edit, or automatic repeat.
+func _hop_supported() -> bool:
+	if not variable_stance or wheels.size() != 3 or core.global_basis.y.dot(Vector3.UP) < 0.95 or core.linear_velocity.length() > 0.8:
+		return false
+	for wheel in wheels:
+		if wheel.get_contact_count() <= 0:
+			return false
+	return true
+
+func can_release_hop() -> bool:
+	if not hop_charging or not _hop_supported() or stance_control > 0.025:
+		return false
+	for i in 3:
+		if absf(_stance_angle(i) - STANCE_WIDE) > 0.06:
+			return false
+	return true
+
+func begin_hop_charge() -> bool:
+	if hop_charging or hop_pulse_remaining > 0.0 or not _hop_supported():
+		return false
+	hop_previous_stance = stance_target
+	hop_charging = true
+	stance_target = 0.0
+	return true
+
+func cancel_hop_charge() -> void:
+	if hop_charging:
+		hop_charging = false
+		stance_target = hop_previous_stance
+
+func release_hop_charge() -> bool:
+	if not hop_charging:
+		return false
+	if not can_release_hop():
+		cancel_hop_charge()
+		return false
+	hop_charging = false
+	hop_pulse_remaining = HOP_PULSE_SECONDS
+	stance_target = 1.0
+	hop_count += 1
+	return true
+
+func hop_status() -> String:
+	if not variable_stance:
+		return "FIXED - unavailable"
+	if hop_pulse_remaining > 0.0:
+		return "RELEASING"
+	if hop_charging:
+		return "COMPRESSED" if can_release_hop() else "CHARGING"
+	return "READY" if _hop_supported() else "NEEDS SUPPORT / STOP"
 
 func _stance_angle(i: int) -> float:
 	var offset := core.global_basis.inverse() * (wheels[i].global_position - core.global_position)
@@ -175,14 +237,19 @@ func _stance_angle(i: int) -> float:
 func _update_stance(dt: float) -> void:
 	if not variable_stance:
 		return
-	stance_control = move_toward(stance_control, stance_target, dt * 0.8)
+	var pulsing := hop_pulse_remaining > 0.0
+	stance_control = move_toward(stance_control, stance_target, dt * (HOP_STANCE_RATE if pulsing else 0.8))
+	hop_pulse_remaining = maxf(0.0, hop_pulse_remaining - dt)
 	var wanted := lerpf(STANCE_WIDE, STANCE_NARROW, stance_control)
 	for i in 3:
 		var axis := core.global_basis * radial[i].cross(Vector3.UP)
 		var rate := (legs[i].angular_velocity - core.angular_velocity).dot(axis)
 		var error := _stance_angle(i) - wanted
 		stance_integral[i] = clampf(stance_integral[i] + error * dt * STANCE_I_GAIN, -42.0, 42.0)
-		var torque := clampf(error * STANCE_GAIN + stance_integral[i] - rate * STANCE_DAMP, -STANCE_TORQUE_LIMIT, STANCE_TORQUE_LIMIT)
+		var gain := HOP_STANCE_GAIN if pulsing else STANCE_GAIN
+		var damping := HOP_STANCE_DAMP if pulsing else STANCE_DAMP
+		var limit := HOP_STANCE_LIMIT if pulsing else STANCE_TORQUE_LIMIT
+		var torque := clampf(error * gain + stance_integral[i] - rate * damping, -limit, limit)
 		legs[i].apply_torque(axis * torque)
 		core.apply_torque(-axis * torque)
 		stance_torques[i] = torque
@@ -309,7 +376,7 @@ func get_motion_snapshot() -> Dictionary:
 	for i in 3:
 		actual_stance[i] = _stance_angle(i) if variable_stance else CANT
 		footprint[i] = _footprint(i)
-	return {"stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
+	return {"hop_status": hop_status(), "hop_count": hop_count, "hop_pulse_remaining": hop_pulse_remaining, "stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
 		"position": core.global_position, "velocity": core.linear_velocity,
 		"heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
 		"wheel_contacts": contacts, "rates": last_rates, "torques": last_torques,
