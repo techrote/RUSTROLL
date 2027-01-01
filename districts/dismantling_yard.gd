@@ -296,6 +296,7 @@ func _build() -> void:
 	_build_service_shutter_alley()
 	_build_bellows_return()
 	_build_swing_cargo_bay()
+	_build_route_wayfinding()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -862,3 +863,39 @@ func _build_swing_cargo_bay() -> void:
 	lamp.light_energy = 1.4
 	lamp.omni_range = 10.
 	add_child(lamp)
+
+# Repeated visual language at decision points: yellow climb/skill,
+# cool green clear return, copper warm descent. Each arrow follows the
+# existing native deck slope and never adds an interaction or collider.
+func _build_route_wayfinding() -> void:
+	var script = preload("res://world/yard_wayfinding.gd")
+	var amber := Color("#edba58")
+	var green := Color("#b5e0b3")
+	var copper := Color("#ee9958")
+	var entries := [
+		["ClimbStart","opening",.52,0.,true,"SUMMIT / CLIMB",amber],
+		["FoundrySpur","foundry_spur",.44,0.,true,"FOUNDRY / CLIMB",amber],
+		["MainClimb","climb_b",.22,0.,true,"SUMMIT",amber],
+		["WestDescent","west_chute_a",.18,0.,true,"WEST CHUTE / RAIL",amber],
+		["EastDescent","east_chute_a",.28,0.,true,"EAST CHUTE / FAST",copper],
+		["WestReturn","gallery_finish_link",.58,0.,true,"FREE RETURN / GALLERY",green],
+		["EastReturn","crane_finish_link",.58,0.,true,"CRANE RETURN",green],
+		["GalleryHome","gallery_north_ramp",.28,0.,true,"GALLERY / HOME",green],
+		["CraneHome","crane_rack_fall",.32,0.,true,"CRANE / HOME",green],
+		["ShutterChoice","shutter_approach",.48,0.,true,"SERVICE ALLEY",amber],
+		["BeltChoice","belt_approach",.50,0.,true,"MAINTENANCE BELTS",amber],
+		["InspectionChoice","inspection_road",.50,0.,true,"INSPECTION BYPASS",green],
+		["CountergradeChoice","countergrade_approach",.25,0.,true,"COUNTERGRADE",amber],
+		["ScrapChoice","scrap_court_entry",.45,0.,true,"SCRAP COURT",green],
+		["ReclaimerChoice","reclaimer_feed",.36,0.,true,"RECLAIMER",copper],
+		["BellowsChoice","bellows_climb",.42,0.,true,"BELLOWS / HOME",amber],
+		["SwingChoice","swing_cargo_entry",.52,0.,true,"SWING CARGO",amber],
+	]
+	var group := Node3D.new()
+	group.name = "YardWayfinding"
+	add_child(group)
+	for entry in entries:
+		var sign = script.new()
+		sign.name = entry[0]
+		group.add_child(sign)
+		sign.configure(entry[0],entry[1],surfaces[entry[1]],entry[2],entry[3],entry[4],entry[5],entry[6])
