@@ -40,3 +40,26 @@ static func _block(parent: Node3D, label: String, shape: BoxShape3D, pose: Trans
 		mat.albedo_color = color
 		mesh.material_override = mat
 		body.add_child(mesh)
+# A low-service passage at the flat opposite side of the grade: just
+# physical game geometry, no scripted stance or teleport at the threshold.
+const CLEARANCE_HEIGHT := 0.98
+const CLEARANCE_Z := 2.5
+const CLEARANCE_LENGTH := 0.85
+const CLEARANCE_WIDTH := 6.0
+const CLEARANCE_BEAM := 0.30
+
+static func build_clearance(parent: Node3D, visuals := true) -> Node3D:
+	var portal := Node3D.new()
+	portal.name = "ServiceClearance"
+	parent.add_child(portal)
+	var beam := BoxShape3D.new()
+	beam.size = Vector3(CLEARANCE_WIDTH + 2.0 * CLEARANCE_BEAM, CLEARANCE_BEAM, CLEARANCE_LENGTH)
+	_block(portal, "ClearanceBeam", beam, Transform3D(Basis.IDENTITY,
+		Vector3(0, CLEARANCE_HEIGHT + CLEARANCE_BEAM * 0.5, CLEARANCE_Z)), visuals, Color(0.62, 0.39, 0.10))
+	for side in [-1.0, 1.0]:
+		var post := BoxShape3D.new()
+		post.size = Vector3(CLEARANCE_BEAM, CLEARANCE_HEIGHT, CLEARANCE_LENGTH)
+		_block(portal, "LeftPost" if side < 0.0 else "RightPost", post, Transform3D(Basis.IDENTITY,
+			Vector3(side * (CLEARANCE_WIDTH + CLEARANCE_BEAM) * 0.5, CLEARANCE_HEIGHT * 0.5, CLEARANCE_Z)), visuals, Color(0.31, 0.35, 0.32))
+	return portal
+
