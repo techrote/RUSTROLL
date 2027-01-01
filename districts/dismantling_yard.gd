@@ -6,6 +6,7 @@ const FreightLift = preload("res://machinery/freight_lift.gd")
 const CraneBridge = preload("res://machinery/crane_bridge.gd")
 const SortingTurntable = preload("res://machinery/sorting_turntable.gd")
 const Weighbridge = preload("res://machinery/weighbridge.gd")
+const InspectionGate = preload("res://machinery/inspection_gate.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -17,6 +18,7 @@ var crane_bridge: AnimatableBody3D
 var maintenance_belts: Dictionary = {}
 var sorting_turntable: StaticBody3D
 var weighbridge: Node3D
+var inspection_gate: Node3D
 
 func _ready() -> void:
 	_make_palette()
@@ -25,6 +27,7 @@ func _ready() -> void:
 func bind_player(core: RigidBody3D) -> void:
 	for marker in markers.values():
 		marker.expected_player = core
+	inspection_gate.bind_player(core)
 
 func bind_shortcut(robot: Node3D, progression: Node) -> void:
 	freight_lift.bind_session(robot, progression)
@@ -278,6 +281,7 @@ func _build() -> void:
 	_build_maintenance_belts()
 	_build_sorting_turntable()
 	_build_weighbridge()
+	_build_inspection_bypass()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -537,3 +541,34 @@ func _build_spillrail() -> void:
 	# HUD-only route; the east receiver continues down into the old turn.
 	for z in [-46.5,-44.5]:
 		_box(self,Vector3(59,2.724,z),Vector3(2.0,.03,.17),"amber")
+
+# A through-road linking the weighbridge receiver to Rustwash's ground-level
+# home platform. The old service return stays open. The inspection gate
+# blocks a closed passage with a native collider, and opens for either
+# direction with a visible clearance lamp.
+func _build_inspection_bypass() -> void:
+	_deck("inspection_road",Vector3(32,0,27),Vector3(46,0,27),7.1,"grate")
+	_deck("inspection_corner",Vector3(46,0,31),Vector3(46,0,23),10.0,"deck")
+	_deck("inspection_north",Vector3(46,0,23),Vector3(46,0,8),7.5,"rust")
+	inspection_gate = InspectionGate.new()
+	inspection_gate.name = "InspectionGate"
+	inspection_gate.position = Vector3(39.8,0,27)
+	add_child(inspection_gate)
+	for x in [34.0,36.0,43.6]:
+		_box(self,Vector3(x,.025,27),Vector3(.18,.03,4.8),"amber")
+	for z in [20.0,16.0,12.0,9.4]:
+		_box(self,Vector3(46,.026,z),Vector3(3.3,.03,.15),"green")
+	for z in [21.0,13.0]:
+		for x in [41.75,50.25]:
+			_box(self,Vector3(x,2.3,z),Vector3(.45,4.6,.66),"iron")
+			_solid("inspection_edge",Transform3D(Basis.IDENTITY,Vector3(x,.38,z)),Vector3(.38,.76,3.1),"rust")
+		_box(self,Vector3(46,4.6,z),Vector3(8.9,.5,.63),"rust")
+		_box(self,Vector3(46,4.26,z),Vector3(2.85,.16,.36),"green")
+		var lamp := OmniLight3D.new()
+		lamp.light_color=Color("#c3dba0")
+		lamp.light_energy=1.0
+		lamp.omni_range=8.5
+		lamp.position=Vector3(46,4.1,z)
+		add_child(lamp)
+	_drum(Vector3(52,0,19),1.1,3.5)
+	_drum(Vector3(52,0,14),1.0,2.7)
