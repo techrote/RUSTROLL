@@ -2,6 +2,8 @@ extends Node3D
 const Crab = preload("res://robot/triwheel_crab.gd")
 const Course = preload("res://robot/triwheel_crab_course.gd")
 const Backend = preload("res://core/backend_probe.gd")
+const ExchangeProgress = preload("res://progression/triwheel_exchange_progress.gd")
+var exchange_progress:=ExchangeProgress.new()
 var robot: Node3D
 var camera: Camera3D
 var telemetry: Label
@@ -97,6 +99,13 @@ func _spawn_crab(articulated: bool) -> void:
 	robot.curve_drive = curved
 	robot.stance_gearing = geared
 	add_child(robot)
+	exchange_progress.bind(robot,narrow_course)
+
+func _physics_process(_delta:float)->void:
+	if narrow_course and is_instance_valid(robot):exchange_progress.sample(robot,Engine.get_physics_frames())
+
+func exchange_snapshot()->Dictionary:
+	return exchange_progress.snapshot()
 func _mark(pos: Vector3, size: Vector3) -> void:
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -201,6 +210,7 @@ func _process(delta: float) -> void:
 	telemetry.text += "\nK stance gearing [%s] | planar demand x%.2f" % [("ON" if robot.variable_stance else "FIXED / INACTIVE") if robot.stance_gearing else "OFF",s.gear_scale]
 	telemetry.text += "\nRMB drag camera | wheel zoom | F reset view (WASD remains body-relative)"
 	telemetry.text += "\nN switches track (fresh spawn): %s" % ("STANCE EXCHANGE" if narrow_course else "GRADE / LOW BEAM")
+	if narrow_course:telemetry.text+="\n"+exchange_progress.hint()
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
 		if event.pressed:
