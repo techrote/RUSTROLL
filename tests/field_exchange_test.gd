@@ -73,7 +73,7 @@ func _run() -> void:
 	await _approach(robot,skid.global_position)
 	print("EXCHANGE_STATE ",JSON.stringify({"p":str(robot.core.global_position),"target":str(skid.global_position),"grounded":robot.grounded,"probe":str(salvage._exchange_probe()),"vel":str(robot.core.linear_velocity),"spin":str(skid.angular_velocity)}))
 	_check(salvage._exchange_probe().status=="ready" and "O exchange" in salvage.display_text(),"actual ready HUD when stopped near settled target")
-	_check(not salvage.collect(Store.SKID_ID),"legacy G still refuses second carry")
+	_check(not salvage.collect(Store.SKID_ID),"ordinary collect still refuses second carry")
 	var prior: Dictionary=salvage.roster.duplicate(true)
 	var site: Vector3=skid.global_position
 	# Clear ray still reaches target centre, but a side shelf overhang blocks

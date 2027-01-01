@@ -3,6 +3,11 @@ extends Node3D
 ## Existing finite skid identity can transfer into the robot’s physical socket.
 const Store = preload("res://save/salvage_store.gd")
 const NavigationCue = preload("res://ui/navigation_cue.gd")
+# The Yard uses the number row for custody. G/H/K are now locomotion
+# controls (pivot, overdrive, air pitch), not salvage aliases.
+const COLLECT_KEY := KEY_1
+const RELEASE_KEY := KEY_2
+const SKID_KEY := KEY_3
 const PICK_REACH := 1.45
 const SHAPE_SIZE := Vector3(0.54, 0.34, 0.44)
 const SKID_SIZE := Vector3(0.68, 0.24, 0.42)
@@ -206,7 +211,7 @@ func _pickup_hint(id: String) -> String:
 		return "O exchange" if _exchange_cue == "ready" and _part(id).state == "loose" else "carry slot full" + (" · " + _exchange_cue if not _exchange_cue.is_empty() and _part(id).state == "loose" else "")
 	var status: String = _pickup_cues.get(id,"locating")
 	if status == "ready":
-		return "G collect"
+		return "1 collect"
 	return status
 
 func collect(id := "") -> bool:
@@ -367,10 +372,10 @@ func service_stored_skid() -> bool:
 	if not _write(next):
 		return false
 	_set_skid_geometry()
-	notice = "Skid serviced: deeper, longer physical pad. G collect, then K fit."
+	notice = "Skid serviced: deeper, longer physical pad. 1 collect, then 3 fit."
 	return true
 
-## Press K at rest to fit the carried skid or release the fitted one.
+## Press 3 at rest to fit the carried skid or release the fitted one.
 ## Persist first, so failed writes leave mass, collider and custody unchanged.
 func toggle_skid() -> bool:
 	if not enabled or not robot.is_active_player() or robot.core.linear_velocity.length() > 1.0 or robot.core.angular_velocity.length() > 1.0:
@@ -487,13 +492,21 @@ func _physics_process(_delta: float) -> void:
 		checkpoint()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_O and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
-			if exchange_loose():
-				get_viewport().set_input_as_handled()
-			return
-		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()) or (event.physical_keycode == KEY_K and toggle_skid()) or (event.physical_keycode == KEY_L and service_stored_skid()):
-			get_viewport().set_input_as_handled()
+	if not event is InputEventKey or not event.pressed or event.echo or event.ctrl_pressed or event.alt_pressed or event.shift_pressed or event.meta_pressed:
+		return
+	# Ordinary one-shot physical keys only. Do not claim movement inputs,
+	# including their releases, repeats or modified variants.
+	var handled := false
+	match event.physical_keycode:
+		COLLECT_KEY: handled = collect()
+		RELEASE_KEY: handled = release_spare()
+		SKID_KEY: handled = toggle_skid()
+		KEY_J: handled = store_at_workshop()
+		KEY_L: handled = service_stored_skid()
+		KEY_O: handled = exchange_loose()
+		_: return
+	if handled:
+		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -508,13 +521,13 @@ func display_text() -> String:
 		var name_text := "Roller" if id == Store.ID else "Skid"
 		var detail := ""
 		if rec.state == "mounted":
-			detail = "K detach at rest · Hard strikes can shed"
+			detail = "3 detach at rest · Hard strikes can shed"
 		elif rec.state == "recovery_pending":
 			detail = "Clear marked recovery tray: " + _target_cue(Store.tray_slot(id))
 		elif rec.state == "carried":
-			detail = "H release · J bay: " + _target_cue(Store.workshop_slot(id))
+			detail = "2 release · J bay: " + _target_cue(Store.workshop_slot(id))
 			if id == Store.SKID_ID:
-				detail += " · K fit at rest"
+				detail += " · 3 fit at rest"
 		else:
 			detail = _target_cue(bodies[id].global_position) + " · " + _pickup_hint(id)
 		if id == Store.ID and rec.state == "stored":

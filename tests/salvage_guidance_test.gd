@@ -59,7 +59,7 @@ func _run() -> void:
 	robot.spawn_at(Transform3D(Basis.IDENTITY,Vector3(roller.global_position.x,0.95,roller.global_position.z+1.05)))
 	await _wait(100)
 	print("GUIDANCE_NEAR ",_line(salvage,"Roller"))
-	_check(_line(salvage,"Roller").contains("G collect"),"real reachable part has pickup cue")
+	_check(_line(salvage,"Roller").contains("1 collect"),"real reachable part has pickup cue")
 	var wall := StaticBody3D.new()
 	wall.collision_layer = 1
 	wall.collision_mask = 0
@@ -72,11 +72,11 @@ func _run() -> void:
 	wall.global_position = robot.core.global_position.lerp(roller.global_position,0.52)
 	await _wait(3)
 	print("GUIDANCE_BLOCKED ",_line(salvage,"Roller"))
-	_check(_line(salvage,"Roller").contains("blocked") and not _line(salvage,"Roller").contains("G collect"),"actual blocker suppresses misleading pickup cue")
+	_check(_line(salvage,"Roller").contains("blocked") and not _line(salvage,"Roller").contains("1 collect"),"actual blocker suppresses misleading pickup cue")
 	_check(not salvage.collect(Store.ID),"same native gate refuses blocked collection")
 	wall.free()
 	await _wait(3)
-	_check(_line(salvage,"Roller").contains("G collect"),"clearing blocker restores cue")
+	_check(_line(salvage,"Roller").contains("1 collect"),"clearing blocker restores cue")
 	_check(salvage.collect(Store.ID),"real native collect succeeds after blocker removal")
 	var line := _line(salvage,"Roller")
 	_check(line.contains("J bay: "+salvage._target_cue(Store.workshop_slot(Store.ID))),"carried target is exact matching workshop bay")
