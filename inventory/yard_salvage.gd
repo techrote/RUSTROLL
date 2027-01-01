@@ -24,6 +24,7 @@ var path: String
 var enabled := false
 var notice := ""
 var _checkpoint_ticks := 0
+var _pickup_cues := {}
 var _service_access: Callable
 var _previous_skid_velocity := Vector3.ZERO
 var _skid_sample_valid := false
@@ -176,14 +177,46 @@ func _apply_record(id: String) -> void:
 	item.angular_velocity = Store.vector(rec.spin)
 	item.sleeping = false
 
-func _near(id: String) -> bool:
+# Same live physical gate used by collect; HUD samples this only on physics ticks.
+func _pickup_status(id: String) -> String:
 	if not enabled or not bodies.has(id) or _part(id).state in ["carried","mounted"] or not robot.is_active_player():
-		return false
+		return "unavailable"
 	var item: RigidBody3D = bodies[id]
-	if robot.core.global_position.distance_to(item.global_position) > PICK_REACH or robot.core.linear_velocity.length() > 2.0 or item.linear_velocity.length() > 1.5:
-		return false
+	if robot.core.global_position.distance_to(item.global_position) > PICK_REACH:
+		return "approach"
+	if robot.core.linear_velocity.length() > 2.0:
+		return "slow down"
+	if item.linear_velocity.length() > 1.5:
+		return "let part settle"
 	var ray := PhysicsRayQueryParameters3D.create(robot.core.global_position,item.global_position,1)
-	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+	return "ready" if get_world_3d().direct_space_state.intersect_ray(ray).is_empty() else "blocked"
+
+func _near(id: String) -> bool:
+	return _pickup_status(id) == "ready"
+
+# Bearing relative to the driven heading, never the rolling core's orientation.
+func _target_cue(target: Vector3) -> String:
+	var delta: Vector3 = target - robot.core.global_position
+	var flat := delta.slide(Vector3.UP)
+	var forward: Vector3 = robot.heading.slide(Vector3.UP).normalized()
+	if forward.length_squared() < 0.01:
+		forward = Vector3.FORWARD
+	var directions := ["ahead","front-right","right","back-right","behind","back-left","left","front-left"]
+	var direction := "here"
+	if flat.length() >= 0.15:
+		var sector := posmod(roundi(atan2(flat.dot(forward.cross(Vector3.UP)),flat.dot(forward))/(PI/4.0)),8)
+		direction = directions[sector]
+	if absf(delta.y) > 1.0:
+		direction += " above" if delta.y > 0.0 else " below"
+	return "%.1f m %s" % [delta.length(),direction]
+
+func _pickup_hint(id: String) -> String:
+	if not carried_id().is_empty():
+		return "carry slot full"
+	var status: String = _pickup_cues.get(id,"locating")
+	if status == "ready":
+		return "G collect"
+	return status
 
 func collect(id := "") -> bool:
 	if not enabled or not carried_id().is_empty():
@@ -392,6 +425,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	_check_skid_impact()
 	for id in Store.IDS:
+		_pickup_cues[id] = _pickup_status(id)
 		if _part(id).state in ["stored","carried","mounted"]:
 			continue
 		var item: RigidBody3D = bodies[id]
@@ -420,7 +454,15 @@ func display_text() -> String:
 	for id in Store.IDS:
 		var rec := _part(id)
 		var name_text := "Roller" if id == Store.ID else "Skid"
-		var detail := "K detach at rest · Hard strikes can shed" if rec.state == "mounted" else ("H release · J matching bay · K fit at rest" if id == Store.SKID_ID else "H release · J matching bay") if rec.state == "carried" else "%.1f m%s" % [bodies[id].global_position.distance_to(robot.core.global_position)," · G collect" if bodies[id].global_position.distance_to(robot.core.global_position) <= PICK_REACH and robot.core.linear_velocity.length() <= 2.0 and bodies[id].linear_velocity.length() <= 1.5 and carried_id().is_empty() else ""]
+		var detail := ""
+		if rec.state == "mounted":
+			detail = "K detach at rest · Hard strikes can shed"
+		elif rec.state == "carried":
+			detail = "H release · J bay: " + _target_cue(Store.workshop_slot(id))
+			if id == Store.SKID_ID:
+				detail += " · K fit at rest"
+		else:
+			detail = _target_cue(bodies[id].global_position) + " · " + _pickup_hint(id)
 		if id == Store.ID and rec.state == "stored":
 			detail += " · Sorting direction selector ready (N at table)" if service_available() else " · Selector after first descent"
 		if id == Store.SKID_ID and rec.state == "stored" and not skid_serviced():
