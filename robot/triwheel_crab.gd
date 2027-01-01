@@ -20,6 +20,18 @@ const STANCE_I_GAIN := 100.0
 const STANCE_TORQUE_LIMIT := 65.0
 @export var low_scrub := false
 @export var variable_stance := false
+# Optional game assistance: hold chassis heading against traction asymmetry
+# using only bounded changes to the two already-driven wheel demands.
+@export var heading_assist := false
+const HEADING_P := 3.0
+const HEADING_D := 0.8
+const HEADING_MAX_RATE := 3.0
+var drive_planar := Vector3.ZERO
+var drive_yaw := 0.0
+var drive_active := false
+var heading_locked := false
+var heading_target := 0.0
+var heading_trim := 0.0
 var stance_target := (CANT - STANCE_WIDE) / (STANCE_NARROW - STANCE_WIDE)
 var stance_control := stance_target
 var stance_torques := Vector3.ZERO
@@ -208,8 +220,40 @@ func radial_pair_rates(planar: Vector3) -> Vector3:
 		return Vector3.ZERO
 	return mixer(chosen * planar.length() * signf(best), 0.0)
 
+func set_drive_command(planar: Vector3, yaw: float, brake := true) -> void:
+	manual = true
+	drive_active = true
+	drive_planar = planar if planar.is_finite() else Vector3.ZERO
+	drive_yaw = yaw if is_finite(yaw) else 0.0
+	brake_zero = brake
+
+func _drive_rates(planar: Vector3, yaw: float) -> Vector3:
+	heading_trim = 0.0
+	if not is_zero_approx(yaw):
+		heading_locked = false
+		return mixer(Vector3.ZERO, yaw)
+	var base := radial_pair_rates(planar)
+	if not heading_assist or not variable_stance or base.length_squared() < 0.0001:
+		heading_locked = false
+		return base
+	var current_yaw := core.global_basis.get_euler().y
+	if not heading_locked:
+		heading_target = current_yaw
+		heading_locked = true
+	var err := wrapf(heading_target - current_yaw, -PI, PI)
+	heading_trim = clampf(err * HEADING_P - core.angular_velocity.y * HEADING_D, -HEADING_MAX_RATE, HEADING_MAX_RATE)
+	var trim := mixer(Vector3.ZERO, heading_trim)
+	for i in 3:
+		# Preserve idle-disc coast/low-scrub behavior; keep active wheels active.
+		if absf(base[i]) > 0.0001:
+			base[i] += clampf(trim[i], -absf(base[i]) * 0.65, absf(base[i]) * 0.65)
+	return base / maxf(1.0, maxf(absf(base.x), maxf(absf(base.y), absf(base.z))) / MAX_RATE)
+
 func set_motor_rates(rates: Vector3, brake := true) -> void:
 	manual = true
+	drive_active = false
+	heading_locked = false
+	heading_trim = 0.0
 	requested = rates.clamp(Vector3.ONE * -MAX_RATE, Vector3.ONE * MAX_RATE)
 	brake_zero = brake
 
@@ -219,14 +263,20 @@ func _physics_process(dt: float) -> void:
 	if not manual:
 		var planar := Vector3(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), 0, float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length() * 3.5
 		var yaw := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
-		requested = mixer(Vector3.ZERO, yaw * 2.0) if yaw != 0.0 else radial_pair_rates(planar)
+		requested = _drive_rates(planar, yaw * 2.0)
 		if Input.is_physical_key_pressed(KEY_1):
+			heading_locked = false
+			heading_trim = 0.0
 			requested = Vector3.ONE * 9.0
 		if Input.is_physical_key_pressed(KEY_2):
+			heading_locked = false
+			heading_trim = 0.0
 			requested = Vector3(-9.0, 9.0, 0)
 		brake_zero = not Input.is_physical_key_pressed(KEY_C)
 		if variable_stance:
 			set_stance(stance_target + dt * 0.6 * (float(Input.is_physical_key_pressed(KEY_X)) - float(Input.is_physical_key_pressed(KEY_Z))))
+	elif drive_active:
+		requested = _drive_rates(drive_planar, drive_yaw)
 	_update_stance(dt)
 	var basis := core.global_basis.orthonormalized()
 	heading = -basis.z
@@ -261,6 +311,6 @@ func get_motion_snapshot() -> Dictionary:
 		footprint[i] = _footprint(i)
 	return {"stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
 		"position": core.global_position, "velocity": core.linear_velocity,
-		"yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
+		"heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
 		"wheel_contacts": contacts, "rates": last_rates, "torques": last_torques,
 		"requested": requested, "brake_zero": brake_zero}
