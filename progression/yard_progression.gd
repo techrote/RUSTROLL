@@ -8,6 +8,7 @@ const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
 const NavigationCue = preload("res://ui/navigation_cue.gd")
 const ServiceNavigation = preload("res://ui/service_navigation.gd")
+const PBPassport = preload("res://ui/pb_passport.gd")
 const ScrapService = preload("res://progression/scrap_service.gd")
 const SCRAP_SERVICE_BONUS := 20
 const ReclaimerService = preload("res://progression/reclaimer_service.gd")
@@ -577,6 +578,25 @@ func descent_receipt_text() -> String:
 	if prefix == "Last bank":
 		line += " | credited %d" % receipt.credited
 	return line
+
+# Alternate compact PB ledger page. Uses only committed bests, and the same
+# existing mastery-mask function as the award path. No mutation or new score.
+func passport_text(across_assists:bool=false) -> String:
+	if not _bound or not is_instance_valid(_robot):
+		return "PB passport unavailable"
+	if not save_ok:
+		return "PB passport unavailable: session save unreadable; original preserved."
+	var assist:=roundi(clampf(_robot.assistance,0.0,1.0)*100.0)
+	var filter_assist:int=-1 if across_assists else assist
+	var lines:Array[String]=["Bank %d | PB passport — %s"%[data.balance,"best by equipment across assists" if across_assists else "exact %d%% assist"%assist]]
+	lines.append("Across-assist scores carry their own aid %; not head-to-head." if across_assists else "Only this assistance setting; compare like-for-like equipment.")
+	lines.append("Only banked PBs; pending/held results excluded. Legacy equipment unknown.")
+	for route_name in Store.ROUTES:
+		lines.append(PBPassport.route_line(data.bests,route_name,filter_assist))
+		lines.append("  "+PBPassport.mastery_text(_route_equipment(route_name,data.bests),VERSATILITY_BONUS))
+	lines.append(state)
+	lines.append(navigation_text())
+	return "\n".join(lines)
 
 func display_text() -> String:
 	var progress := ""

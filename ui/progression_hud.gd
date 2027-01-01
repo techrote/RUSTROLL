@@ -2,6 +2,7 @@ extends Label
 const ServiceNavigation = preload("res://ui/service_navigation.gd")
 var session: Node
 var service_focus_index := 0
+var passport_mode := 0
 
 func attach(progression: Node) -> void:
 	session = progression
@@ -13,11 +14,19 @@ func attach(progression: Node) -> void:
 	add_theme_constant_override("shadow_offset_y", 2)
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if is_instance_valid(session) and event is InputEventKey and event.physical_keycode == KEY_P and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
+	if not is_instance_valid(session) or not event is InputEventKey or not event.pressed or event.echo or event.ctrl_pressed or event.alt_pressed or event.shift_pressed or event.meta_pressed:
+		return
+	if event.physical_keycode == KEY_P:
 		service_focus_index = (service_focus_index + 1) % ServiceNavigation.MODES.size()
+		get_viewport().set_input_as_handled()
+	elif event.physical_keycode == KEY_F2:
+		passport_mode = (passport_mode + 1) % 3
 		get_viewport().set_input_as_handled()
 
 func _process(_delta: float) -> void:
 	if is_instance_valid(session):
 		var mode: String = ServiceNavigation.MODES[service_focus_index]
-		text = session.display_text() + "\nP track [" + mode + "] • " + session.service_navigation_text(mode)
+		if passport_mode == 0:
+			text = session.display_text() + "\nP track [" + mode + "] • " + session.service_navigation_text(mode) + "\nF2 PB passport"
+		else:
+			text = session.passport_text(passport_mode==2) + "\nF2 "+("all assists" if passport_mode==1 else "return to yard HUD")
