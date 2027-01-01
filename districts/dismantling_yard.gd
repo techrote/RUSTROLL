@@ -296,6 +296,7 @@ func _build() -> void:
 	_build_service_shutter_alley()
 	_build_bellows_return()
 	_build_swing_cargo_bay()
+	_build_roller_bridge()
 	_build_route_wayfinding()
 
 func _build_crane_graveyard() -> void:
@@ -863,6 +864,43 @@ func _build_swing_cargo_bay() -> void:
 	lamp.light_energy = 1.4
 	lamp.omni_range = 10.
 	add_child(lamp)
+
+# Roller Bridge: optional west gallery low tunnel spur. The three independent
+# native axle-mounted rollers create a kinetic support surface, not a
+# conveyor velocity override. The original gallery remains clear.
+func _build_roller_bridge() -> void:
+	_deck("roller_bridge_entry",Vector3(-26.6,-.65,-45.7),Vector3(-37,-.65,-45.7),4.8,"grate")
+	_deck("roller_bridge_approach",Vector3(-37,-.65,-46.5),Vector3(-37,-.65,-38.0),6.0,"deck")
+	_deck("roller_bridge_receive",Vector3(-37,-.65,-35.2),Vector3(-37,-.65,-25.6),6.0,"grate")
+	_deck("roller_bridge_exit",Vector3(-37,-.65,-26),Vector3(-26.6,-.65,-26),5.0,"rust")
+	_deck("roller_bridge_catch",Vector3(-37,-2.1,-40),Vector3(-37,-2.1,-33),8.8,"iron",false)
+	_deck("roller_bridge_escape",Vector3(-41,-2.1,-33),Vector3(-41,-.65,-26),3.0,"deck",false)
+	_deck("roller_bridge_escape_join",Vector3(-41,-.65,-26),Vector3(-39,-.65,-26),3.5,"deck",false)
+	var bridge := preload("res://machinery/roller_bridge.gd").new()
+	bridge.name="RollerBridge"
+	bridge.position=Vector3(-37,-.65,-36.6)
+	add_child(bridge)
+	for z in [-38.8,-34.6]:
+		_box(self,Vector3(-37,-.626,z),Vector3(3.4,.032,.22),"amber")
+	for x in [-40.4,-33.6]:
+		_box(self,Vector3(x,.8,-36.6),Vector3(.38,3.1,.55),"iron")
+	_box(self,Vector3(-37,2.3,-36.6),Vector3(7.5,.38,.62),"rust")
+	var label := Label3D.new()
+	label.name="RollerBridgeSign"
+	label.text="FREE ROLLERS / CROSS WITH MOMENTUM"
+	label.position=Vector3(-37,2.78,-38.2)
+	label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size=44
+	label.pixel_size=.009
+	label.modulate=Color("#f1d39b")
+	add_child(label)
+	var lamp:=OmniLight3D.new()
+	lamp.position=Vector3(-37,2.0,-36.6)
+	lamp.light_color=Color("#e4b47d")
+	lamp.omni_range=8.
+	lamp.light_energy=1.25
+	add_child(lamp)
+
 
 # Repeated visual language at decision points: yellow climb/skill,
 # cool green clear return, copper warm descent. Each arrow follows the
