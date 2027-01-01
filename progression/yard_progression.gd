@@ -34,6 +34,8 @@ var _pending: Dictionary = {}
 # One already validated finish can await a durable bank without being
 # re-scored or lost to a later, unrelated recovery. Not persisted until saved.
 var _bank_retry: Dictionary = {}
+# Presentation only: last successfully written descent, retained for this session.
+var _last_bank_breakdown: Dictionary = {}
 var _yard: Node3D
 var _robot: Node3D
 var _bound := false
@@ -167,8 +169,9 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 				return
 			# Defer one physics frame so an overlapping recovery or bail can
 			# veto the exact same tick, regardless of callback order.
+			var breakdown := _score_breakdown()
 			var points := _estimated_points()
-			_pending = {"frame": frame, "route": route_id, "profile": _run.profile, "points": points}
+			_pending = {"frame": frame, "route": route_id, "profile": _run.profile, "points": points, "breakdown": breakdown}
 			state = "Finish reached; checking safe bank"
 			changed.emit()
 			return
@@ -362,7 +365,7 @@ func _settle(frame: int) -> void:
 	next.balance = mini(Store.MAX_POINTS, next.balance + award)
 	next.completed[earned.route] = mini(Store.MAX_POINTS, int(next.completed.get(earned.route, 0)) + 1)
 	next.bests[key] = maxi(int(next.bests.get(key, 0)), earned.points)
-	_bank_retry = {"data":next, "route":earned.route, "points":earned.points, "award":award, "circuit":first_circuit, "versatile":versatile}
+	_bank_retry = {"data":next, "route":earned.route, "points":earned.points, "award":award, "circuit":first_circuit, "versatile":versatile, "breakdown":earned.breakdown, "credited":next.balance-data.balance}
 	retry_pending_bank()
 
 ## U retries only a validated, settled game receipt. It never scores a new
@@ -383,6 +386,9 @@ func retry_pending_bank() -> bool:
 	var receipt := _bank_retry
 	_bank_retry = {}
 	data = receipt.data
+	# Only a successful write can promote a pending payout into last bank.
+	_last_bank_breakdown = {"route":receipt.route,"points":receipt.points, "breakdown":receipt.breakdown,
+		"credited":receipt.credited,"circuit":receipt.circuit,"versatile":receipt.versatile}
 	save_notice = ""
 	state = "%s banked +%d • Return to climb" % [receipt.route.capitalize(), receipt.points]
 	if receipt.circuit:
@@ -532,10 +538,45 @@ func service_navigation_text(mode := "Auto") -> String:
 	var prefix := "Track " + selected + (": certified practice • " if certified else ": ")
 	return prefix + ServiceNavigation.waypoint(_yard, _robot, selected, stage, next_span)
 
+## Freeze the same authoritative run values used by the score observer.
+func _score_breakdown() -> Dictionary:
+	if _run.is_empty():
+		return {}
+	return {
+		"base":floori(_run.meters)+floori(minf(_run.peak,20.0)*2.0),
+		"grind":DescentTricks.GRIND_BONUS if _tricks.earned_grind else 0,
+		"landing":DescentTricks.LANDING_BONUS if _tricks.earned_landing else 0,
+		"pair":DescentTricks.PAIR_BONUS if _tricks.earned_grind and _tricks.earned_landing else 0}
+
 func _estimated_points() -> int:
 	if _run.is_empty():
 		return 0
-	return floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0) + _tricks.points()
+	var b := _score_breakdown()
+	return b.base+b.grind+b.landing+b.pair
+
+## Pending/held finish is never described as credited. Last bank is a
+## session-local readout, not a restorable receipt or a new award path.
+func descent_receipt_text() -> String:
+	var receipt: Dictionary = _last_bank_breakdown
+	var prefix := "Last bank"
+	if not _bank_retry.is_empty():
+		receipt = _bank_retry
+		prefix = "Held finish (not credited)"
+	elif not _pending.is_empty():
+		receipt = _pending
+		prefix = "Pending finish (not credited)"
+	if receipt.is_empty() or not receipt.has("breakdown"):
+		return ""
+	var b: Dictionary = receipt.breakdown
+	var line := "%s %s: score %d = base %d + grind %d + hop %d + pair %d" % [
+		prefix,receipt.route.capitalize(),receipt.points,b.base,b.grind,b.landing,b.pair]
+	if receipt.get("circuit",false):
+		line += " | Circuit +%d" % CIRCUIT_BONUS
+	if receipt.get("versatile",false):
+		line += " | Equipment +%d" % VERSATILITY_BONUS
+	if prefix == "Last bank":
+		line += " | credited %d" % receipt.credited
+	return line
 
 func display_text() -> String:
 	var progress := ""
@@ -557,6 +598,9 @@ func display_text() -> String:
 	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
 	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
 		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
+	var receipt := descent_receipt_text()
+	if not receipt.is_empty():
+		progress += "\n" + receipt
 	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), _reclaimer_text(), ("\n" + _collector_text() + progress),
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
