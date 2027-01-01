@@ -35,6 +35,9 @@ var notice := ""
 var _checkpoint_ticks := 0
 var _pickup_cues := {}
 var _exchange_cue := ""
+var _carried_cue_id := ""
+var _release_cue := ""
+var _park_cue := ""
 var _service_access: Callable
 var _previous_skid_velocity := Vector3.ZERO
 var _skid_sample_valid := false
@@ -162,6 +165,7 @@ func _transfer(id: String, state: String, pose: Transform3D, velocity := Vector3
 	if not _write(next):
 		return false
 	_apply_record(id)
+	_carried_cue_id = ""
 	return true
 
 func _apply_record(id: String) -> void:
@@ -291,34 +295,67 @@ func exchange_loose() -> bool:
 	_apply_record(incoming)
 	_apply_record(outgoing)
 	_exchange_cue = ""
+	_carried_cue_id = ""
 	notice = "Field exchange: original part left at the other part’s recovery site."
 	return true
 
-func release_spare() -> bool:
+# Shared native clearance probes: the HUD samples them on physics ticks;
+# the key action rechecks on demand. Readiness is a momentary physical
+# affordance, not a promise of durable commit, or a reservation of space.
+func _release_probe() -> Dictionary:
 	var id := carried_id()
 	if id.is_empty() or not robot.is_active_player():
-		return false
-	var forward: Vector3 = robot.heading
-	var pose := Transform3D(Basis.IDENTITY,robot.core.global_position + forward*1.30 + Vector3.UP*0.30)
+		return {"status":"unavailable"}
+	var pose := Transform3D(Basis.IDENTITY,robot.core.global_position + robot.heading*1.30 + Vector3.UP*0.30)
 	if not _clear(id,pose):
-		notice = "Release blocked; choose clear space."
+		return {"status":"blocked ahead"}
+	return {"status":"clear now","id":id,"pose":pose}
+
+func release_spare() -> bool:
+	var probe := _release_probe()
+	if probe.status != "clear now":
+		if probe.status == "blocked ahead":
+			notice = "Release blocked; choose clear space."
 		return false
-	return _transfer(id,"loose",pose,robot.core.linear_velocity)
+	return _transfer(probe.id,"loose",probe.pose,robot.core.linear_velocity)
+
+# A marked workshop park is separate from an ordinary drop. Keep exactly
+# the existing range, speed, ray and actual shape-clearance requirements.
+func _park_probe() -> Dictionary:
+	var id := carried_id()
+	if id.is_empty() or not robot.is_active_player():
+		return {"status":"unavailable"}
+	if robot.core.linear_velocity.length() > 2.0:
+		return {"status":"slow down"}
+	var slot := Store.workshop_slot(id)
+	if robot.core.global_position.distance_to(slot) > PICK_REACH:
+		return {"status":"approach bay"}
+	if not get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(robot.core.global_position,slot,1)).is_empty():
+		return {"status":"bay sightline blocked"}
+	var pose := Transform3D(Basis.IDENTITY,slot)
+	if not _clear(id,pose):
+		return {"status":"bay occupied"}
+	return {"status":"clear now","id":id,"pose":pose}
 
 ## Genuine parked custody in a marked bay, not fitting or altering the robot.
 func store_at_workshop() -> bool:
-	var id := carried_id()
-	if id.is_empty() or not robot.is_active_player() or robot.core.linear_velocity.length() > 2.0:
+	var probe := _park_probe()
+	if probe.status != "clear now":
+		match probe.status:
+			"bay occupied": notice = "Workshop bay blocked."
+			"approach bay","bay sightline blocked": notice = "Approach matching workshop bay at walking pace; " + probe.status + "."
+			"slow down": notice = "Slow down before parking the carried part."
 		return false
-	var slot := Store.workshop_slot(id)
-	if robot.core.global_position.distance_to(slot) > PICK_REACH or not get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(robot.core.global_position,slot,1)).is_empty():
-		notice = "Approach matching workshop bay at walking pace."
-		return false
-	var pose := Transform3D(Basis.IDENTITY,slot)
-	if not _clear(id,pose):
-		notice = "Workshop bay blocked."
-		return false
-	return _transfer(id,"stored",pose)
+	return _transfer(probe.id,"stored",probe.pose)
+
+func _sample_carried_cues() -> void:
+	_carried_cue_id = carried_id()
+	if _carried_cue_id.is_empty():
+		_release_cue = ""
+		_park_cue = ""
+		return
+	_release_cue = _release_probe().status
+	_park_cue = _park_probe().status
 
 ## Only the exact owned installed pad changes after successful service. The
 ## default worn pad retains the original geometry and its existing PB profile.
@@ -489,6 +526,7 @@ func _physics_process(_delta: float) -> void:
 				# colliding until its own marked tray has actual clearance.
 				notice = "Offworld part queued: clear its marked recovery tray."
 	_exchange_cue = "" if carried_id().is_empty() else str(_exchange_probe().status)
+	_sample_carried_cues()
 	_checkpoint_ticks += 1
 	if _checkpoint_ticks >= 60:
 		_checkpoint_ticks = 0
@@ -528,7 +566,9 @@ func display_text() -> String:
 		elif rec.state == "recovery_pending":
 			detail = "Clear marked recovery tray: " + _target_cue(Store.tray_slot(id))
 		elif rec.state == "carried":
-			detail = "2 release · J bay: " + _target_cue(Store.workshop_slot(id))
+			var release_cue := _release_cue if _carried_cue_id == id else "checking"
+			var park_cue := _park_cue if _carried_cue_id == id else "checking"
+			detail = "2 release [" + release_cue + "] · J bay: " + _target_cue(Store.workshop_slot(id)) + " [" + park_cue + "]"
 			if id == Store.SKID_ID:
 				detail += " · 3 fit at rest"
 		else:
