@@ -10,6 +10,16 @@ var support_mesh: ImmediateMesh
 var support_overlay_enabled := false
 var narrow_course := false
 var course_nodes: Array[Node3D] = []
+# View-only inspection: the stock chase framing is the reset/default.
+const STOCK_OFFSET := Vector3(5, 5.8, 7)
+const ORBIT_SENSITIVITY := 0.006
+const MIN_ELEVATION := deg_to_rad(12.0)
+const MAX_ELEVATION := deg_to_rad(78.0)
+var view_yaw := 0.0
+var view_elevation := atan2(STOCK_OFFSET.y, Vector2(STOCK_OFFSET.x, STOCK_OFFSET.z).length())
+var view_zoom := 1.0
+var view_dragging := false
+
 func _ready() -> void:
 	var backend := Backend.inspect()
 	print("RUSTROLL_BACKEND ", JSON.stringify(backend))
@@ -113,9 +123,39 @@ func _block(pos: Vector3, size: Vector3) -> void:
 	mat.albedo_color = Color(0.20, 0.23, 0.24)
 	mesh.material_override = mat
 	body.add_child(mesh)
+func _view_offset() -> Vector3:
+	if is_zero_approx(view_yaw) and is_equal_approx(view_zoom, 1.0) and is_equal_approx(view_elevation, atan2(STOCK_OFFSET.y, Vector2(STOCK_OFFSET.x, STOCK_OFFSET.z).length())):
+		return STOCK_OFFSET
+	var azimuth := atan2(STOCK_OFFSET.x, STOCK_OFFSET.z) + view_yaw
+	var distance := STOCK_OFFSET.length() * view_zoom
+	var horizontal := cos(view_elevation) * distance
+	return Vector3(sin(azimuth) * horizontal, sin(view_elevation) * distance, cos(azimuth) * horizontal)
+
+func _reset_view() -> void:
+	view_yaw = 0.0
+	view_elevation = atan2(STOCK_OFFSET.y, Vector2(STOCK_OFFSET.x, STOCK_OFFSET.z).length())
+	view_zoom = 1.0
+	view_dragging = false
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_instance_valid(camera):
+		return
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			view_dragging = event.pressed
+			get_viewport().set_input_as_handled()
+		elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var amount := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+			view_zoom = clampf(view_zoom * pow(1.15, amount), 0.55, 1.9)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and view_dragging:
+		view_yaw = wrapf(view_yaw - event.relative.x * ORBIT_SENSITIVITY, -PI, PI)
+		view_elevation = clampf(view_elevation + event.relative.y * ORBIT_SENSITIVITY, MIN_ELEVATION, MAX_ELEVATION)
+		get_viewport().set_input_as_handled()
+
 func _camera_follow(delta: float) -> void:
 	var focus: Vector3 = robot.core.global_position
-	camera.global_position = camera.global_position.lerp(focus + Vector3(5, 5.8, 7), 1.0 - exp(-8.0 * delta))
+	camera.global_position = camera.global_position.lerp(focus + _view_offset(), 1.0 - exp(-8.0 * delta))
 	camera.look_at(focus + Vector3.UP * 0.15)
 func _support_line(a: Vector3, b: Vector3, color: Color) -> void:
 	support_mesh.surface_set_color(color)
@@ -158,6 +198,7 @@ func _process(delta: float) -> void:
 	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\n7/8/9 recall wide/mid/narrow; fine adjust with Z/X\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
 		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", "ACTIVE" if s.curve_active else ("ON" if robot.curve_drive else "OFF"), s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 	telemetry.text += "\nK stance gearing [%s] | planar demand x%.2f" % [("ON" if robot.variable_stance else "FIXED / INACTIVE") if robot.stance_gearing else "OFF",s.gear_scale]
+	telemetry.text += "\nRMB drag camera | wheel zoom | F reset view (WASD remains body-relative)"
 	telemetry.text += "\nN switches track (fresh spawn): %s" % ("NARROW SLOT" if narrow_course else "GRADE / LOW BEAM")
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
@@ -169,6 +210,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R:
 			get_tree().reload_current_scene()
+		elif event.physical_keycode == KEY_F and is_instance_valid(camera):
+			_reset_view()
 		elif event.physical_keycode == KEY_T and is_instance_valid(robot):
 			robot.low_scrub = not robot.low_scrub
 		elif event.physical_keycode == KEY_H and is_instance_valid(robot):
@@ -191,5 +234,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_spawn_crab(not robot.variable_stance)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and is_instance_valid(robot):
-		robot.cancel_hop_charge()
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		view_dragging = false
+		if is_instance_valid(robot):
+			robot.cancel_hop_charge()
