@@ -298,6 +298,7 @@ func _build() -> void:
 	_build_swing_cargo_bay()
 	_build_roller_bridge()
 	_build_solvent_wash()
+	_build_transfer_gap()
 	_build_route_wayfinding()
 
 func _build_crane_graveyard() -> void:
@@ -966,6 +967,43 @@ func _build_solvent_wash() -> void:
 		sign.name=lane[0]
 		add_child(sign)
 		sign.configure(lane[0],lane[1],surfaces[lane[1]],.15,0.,true,lane[3],lane[2])
+
+# Transfer Gap: a short committed jump links the Wash entry to the
+# existing roller return junction, with an independent lower escape.
+# The void is real, not a teleport, scorer or jump-trigger.
+func _build_transfer_gap() -> void:
+	_deck("transfer_gap_runup",Vector3(-37,0,.60),Vector3(-37,0,-3.50),5.5,"rust")
+	_deck("transfer_gap_receiver",Vector3(-37,-.65,-6.25),Vector3(-37,-.65,-8.50),5.5,"grate")
+	_deck("transfer_gap_catch",Vector3(-37,-3.6,0),Vector3(-37,-3.6,-14),9.0,"iron",false)
+	_deck("transfer_gap_lower_link",Vector3(-37,-3.6,-10),Vector3(-51,-3.6,-10),8.0,"iron",false)
+	_deck("transfer_gap_lower_turn",Vector3(-51,-3.6,-14),Vector3(-51,-3.6,-10),6.8,"deck",false)
+	_deck("transfer_gap_escape",Vector3(-51,-3.6,-10),Vector3(-51,0,5),5.2,"rust",false)
+	_deck("transfer_gap_upper_landing",Vector3(-51,0,5),Vector3(-51,0,9.8),6.8,"deck",false)
+	_deck("transfer_gap_turn",Vector3(-51,0,6.9),Vector3(-45.7,0,6.9),4.2,"grate",false)
+	# Amber take-off and green receiver remain well clear of the wheel.
+	for z in [-1.25,-2.55,-3.30]:
+		_box(self,Vector3(-37,.026,z),Vector3(4.4,.024,.17),"amber")
+	for z in [-7.05,-8.12]:
+		_box(self,Vector3(-37,-.624,z),Vector3(4.4,.024,.17),"green")
+	for side in [-1.,1.]:
+		_box(self,Vector3(-37+side*2.95,2.2,-2.4),Vector3(.34,4.4,.46),"iron")
+		_box(self,Vector3(-37+side*2.95,1.85,-7.9),Vector3(.34,4.4,.46),"iron")
+	_box(self,Vector3(-37,4.4,-2.4),Vector3(6.3,.43,.53),"rust")
+	_box(self,Vector3(-37,4.0,-7.9),Vector3(6.3,.43,.53),"rust")
+	var stencil=preload("res://world/yard_wayfinding.gd")
+	for spec in [["TransferGapLaunch","transfer_gap_runup",.17,true,"HOP / TRANSFER GAP",Color("#edba58")],["TransferGapReturn","transfer_gap_receiver",.52,true,"ROLLER JUNCTION",Color("#b5e0b3")],["TransferGapCatch","transfer_gap_catch",.38,true,"CATCH / ESCAPE",Color("#b5e0b3")],["TransferGapLowerLink","transfer_gap_lower_link",.25,true,"RETURN RAMP",Color("#b5e0b3")],["TransferGapEscape","transfer_gap_escape",.20,true,"H OVERDRIVE / WASH",Color("#b5e0b3")],["TransferGapUpper","transfer_gap_turn",.36,true,"WASH ENTRY",Color("#b5e0b3")]]:
+		var sign=stencil.new()
+		sign.name=spec[0]
+		add_child(sign)
+		sign.configure(spec[0],spec[1],surfaces[spec[1]],spec[2],0.,spec[3],spec[4],spec[5])
+	for p in [Vector3(-37,3.95,-2.4),Vector3(-37,3.52,-7.9)]:
+		var lamp:=OmniLight3D.new()
+		lamp.position=p
+		lamp.light_color=Color("#e4b47d") if p.z>-4 else Color("#c2d9b0")
+		lamp.light_energy=1.1
+		lamp.omni_range=8.
+		add_child(lamp)
+
 
 # Repeated visual language at decision points: yellow climb/skill,
 # cool green clear return, copper warm descent. Each arrow follows the
