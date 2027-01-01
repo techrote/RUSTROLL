@@ -501,7 +501,16 @@ func _build_spillrail() -> void:
 	_deck("spillrail_receiver_fall",Vector3(63.3,1.15,-21),Vector3(63.3,.85,-10),6.4,"rust")
 	_deck("spillrail_merge",Vector3(61,.85,-10),Vector3(61,.85,-5),10.0,"deck")
 	_deck("spillrail_return",Vector3(61,.85,-5),Vector3(61,0,4),9.0,"grate")
-	_deck("spillrail_home",Vector3(65,0,4),Vector3(50,0,4),10.0,"deck")
+	# Wide grade-level turning terrace: an ordinary rolling bend rejoins the old
+	# turn without expecting a stopped wheel to pivot on a single contact.
+	_deck("spillrail_home",Vector3(67,0,6),Vector3(50,0,6),15.0,"deck")
+	# Low rear curb and material-striped recovery pad: the floor is native
+	# solid throughout, with its old westward portal left fully open.
+	_solid("spillrail_terrace_curb",Transform3D(Basis.IDENTITY,Vector3(60,.26,13.20)),Vector3(13.0,.52,.38),"rust")
+	for x in [52.2,54.2,56.2,58.2,60.2,62.2,64.2,66.2]:
+		_box(self,Vector3(x,.025,12.25),Vector3(.85,.035,.32),"amber")
+	for x in [58.8,61.0,63.2]:
+		_box(self,Vector3(x,.026,7.0),Vector3(.14,.03,2.3),"green")
 	# An unscored physical low catch below a botched departure.
 	_deck("spillrail_catch",Vector3(59,-.35,-43),Vector3(59,-.35,-10),11.4,"iron",false)
 	_deck("spillrail_escape",Vector3(56.1,-.35,-10),Vector3(56.1,.85,-5),3.8,"rust",false)

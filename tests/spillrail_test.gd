@@ -148,8 +148,36 @@ func _run() -> void:
 		var home_ok := await _go(Vector2(61,4.5),1000,.60)
 		_check(home_ok and contacts.get("spillrail_return",0)>40 and robot.grounded and robot.recoveries==0,"common descent returns to grade without recovery")
 		if home_ok:
-			await _turn(Vector2(48,4))
+			# Carry a rolling arc across the broad new terrace instead of pivoting.
+			print("SPILLRAIL_HOME_ENTRY ", robot.get_motion_snapshot())
+			robot.set_drive_input(0,0,0,false,true)
+			await _wait(90)
+			var before_up: float = robot.get_motion_snapshot().upright
+			var peak_right := 0.0
+			# The matched native negative keeps the same fallen chassis, pad, and
+			# tick horizon, but never commands Y. It must not magically stand.
+			var refuse_right := "--no-righting" in OS.get_cmdline_user_args()
+			robot.set_righting_input(not refuse_right)
+			for i in 240:
+				await physics_frame
+				_sample()
+				peak_right = maxf(peak_right,robot.last_righting_torque.length())
+			robot.set_righting_input(false)
+			var after_up: float = robot.get_motion_snapshot().upright
+			print("SPILLRAIL_RIGHTING ", before_up, " -> ", after_up, " torque ", peak_right)
+			if refuse_right:
+				_check(before_up < .5 and after_up < .5 and peak_right == 0.0 and robot.recoveries==0,"matched native no-Y case stays fallen; no hidden stand-up")
+				print("SPILLRAIL_NEGATIVE_RESULT ",JSON.stringify({"checks":checks,"failures":failures,"before_up":before_up,"after_up":after_up,"peak_right":peak_right}))
+				quit(0 if failures.is_empty() else 1)
+				return
+			_check(after_up > .90 and robot.grounded and robot.recoveries==0 and (before_up >= .70 or peak_right > 20.0),"grade terrace permits ordinary contact-gated self-righting without reset")
+			var arc_a := await _go(Vector2(61,8.7),800,.75)
+			print("SPILLRAIL_HOME_ARC_A ", robot.get_motion_snapshot())
+			var arc_b := await _go(Vector2(56.8,9.0),1200,.85)
+			print("SPILLRAIL_HOME_ARC_B ", robot.get_motion_snapshot())
+			var arc_c := await _go(Vector2(52.7,6.0),1200,.85)
 			var old_ok := await _go(Vector2(48,4),1600,.75)
+			_check(arc_a and arc_b and arc_c,"moving turn through widened terrace")
 			_check(old_ok and contacts.get("spillrail_home",0)>40 and contacts.get("rustwash_turn",0)>5 and robot.grounded,"physical home link rejoins existing Rustwash turn")
 	_check(robot.recoveries==0,"no explicit resets or pose-driven completion")
 	print("SPILLRAIL_FINISH ",robot.wheel.global_position)
