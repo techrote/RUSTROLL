@@ -33,6 +33,8 @@ const MAX_HOP_IMPULSE := 145.0
 const HOP_FULL_SPEED := 3.65
 const HOP_SHORT_SPEED := 0.82
 const HOP_NORMAL_BLEND := 0.35
+# Held charge may bridge a tiny native seam, not a flight or delayed jump.
+const HOP_CONTACT_GRACE := 0.15
 # Midair only pitch trim via axle reaction: bounded torque exchange, not
 # pose correction; normal pitch balancing resumes on release or contact.
 const AIR_PITCH_LIMIT := 0.36
@@ -64,6 +66,8 @@ var heading := Vector3.FORWARD
 var grounded := false
 var charge := 0.0
 var hop_was_held := false
+var hop_contact_age := 0.0
+var hop_support := false
 var brake := false
 var sliding := false
 var slide_coast_active := false
@@ -373,6 +377,9 @@ func release_drive_input() -> void:
 	command_steer = 0.0
 	command_lean = 0.0
 	command_hop = false
+	charge = 0.0
+	hop_was_held = false
+	hop_contact_age = 0.0
 	command_brake = false
 	command_slide = false
 	command_overdrive = false
@@ -436,6 +443,8 @@ func _finish_recovery(pose: Transform3D) -> void:
 	heading = -pose.basis.z
 	charge = 0.0
 	hop_was_held = false
+	hop_contact_age = 0.0
+	hop_support = false
 	last_hop_impulse = 0.0
 	last_hop_direction = Vector3.ZERO
 	hop_surface = ""
@@ -471,6 +480,7 @@ func _physics_process(delta: float) -> void:
 	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
 	_update_grind(ground_hit, lean)
 	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	hop_support = support
 	var pivot_held := command_pivot if manual_input else Input.is_action_pressed("service_pivot")
 	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
 	# A deliberate slow turn on the supporting tyre, not a racing yaw boost,
@@ -564,12 +574,17 @@ func _physics_process(delta: float) -> void:
 	var yaw_motor := clampf(yaw_error * yaw_gain - core.angular_velocity.y * yaw_damping, -yaw_cap, yaw_cap)
 	last_yaw_torque = yaw_motor * (0.2 if not grounded else 1.0)
 	core.apply_torque(Vector3.UP * last_yaw_torque)
-	# Charge only against a real supporting wheel contact, not a nearby
-	# floor underneath a side scrape. Lost contact cancels stored charge.
-	if not support:
-		charge = 0.0
-	if support and hop:
-		charge = minf(1.0, charge + delta * 1.5)
+	# Charge only against actual supporting wheel contact. A continuously
+	# held pre-earned charge can survive a tiny seam without accruing in
+	# air. A long loss or release off support cancels; no aerial launch.
+	if support:
+		hop_contact_age = 0.0
+		if hop:
+			charge = minf(1.0, charge + delta * 1.5)
+	else:
+		hop_contact_age += delta
+		if not hop or not hop_was_held or hop_contact_age > HOP_CONTACT_GRACE:
+			charge = 0.0
 	if hop_was_held and not hop:
 		if support and charge > 0.02:
 			var total_mass := core.mass + wheel.mass
@@ -602,7 +617,7 @@ func get_motion_snapshot() -> Dictionary:
 		"velocity": core.linear_velocity, "speed": core.linear_velocity.length(),
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
-		"charge": charge, "power": last_drive_torque, "brake": brake,
+		"charge": charge, "hop_support": hop_support, "hop_contact_age": hop_contact_age, "power": last_drive_torque, "brake": brake,
 		"overdrive": overdrive_active, "precision": precision_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "slide_coast": slide_coast_active, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
