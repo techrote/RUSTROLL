@@ -1,5 +1,6 @@
 extends Node3D
 const Crab = preload("res://robot/triwheel_crab.gd")
+const Course = preload("res://robot/triwheel_crab_course.gd")
 const Backend = preload("res://core/backend_probe.gd")
 var robot: Node3D
 var camera: Camera3D
@@ -30,6 +31,7 @@ func _ready() -> void:
 	light.shadow_enabled = true
 	add_child(light)
 	_block(Vector3(0, -0.25, 0), Vector3(32, 0.5, 32))
+	Course.build(self, true, true)
 	# Non-colliding reference marks make translation and yaw apparent.
 	for i in range(-14, 15, 2):
 		_mark(Vector3(i, 0.003, 0), Vector3(0.025, 0.005, 30))
@@ -77,8 +79,11 @@ func _process(delta: float) -> void:
 	_camera_follow(delta)
 	var s: Dictionary = robot.get_motion_snapshot()
 	var c: Array = s.wheel_contacts
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
-		s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
+		"ON" if robot.low_scrub else "OFF", s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_R:
-		get_tree().reload_current_scene()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_R:
+			get_tree().reload_current_scene()
+		elif event.physical_keycode == KEY_T and is_instance_valid(robot):
+			robot.low_scrub = not robot.low_scrub

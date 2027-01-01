@@ -10,6 +10,9 @@ const WHEEL_HEIGHT := RADIUS * cos(CANT) + WIDTH * 0.5 * sin(CANT)
 const MOTOR_LIMIT := 12.0
 const MAX_RATE := 18.0
 const MOTOR_GAIN := 2.0
+const NORMAL_GRIP := 0.62
+const RELIEVED_GRIP := 0.08
+@export var low_scrub := false
 var core: RigidBody3D
 var wheels: Array[RigidBody3D] = []
 var joints: Array[HingeJoint3D] = []
@@ -81,7 +84,7 @@ func _build() -> void:
 		radial.append(r)
 		axes.append(axis)
 		var center := r * FOOTPRINT + Vector3.UP * WHEEL_HEIGHT
-		var wheel := _body(self, "Disc%d" % (i + 1), center, 1.2, 0.62)
+		var wheel := _body(self, "Disc%d" % (i + 1), center, 1.2, NORMAL_GRIP)
 		var disc := CylinderShape3D.new()
 		disc.radius = RADIUS
 		disc.height = WIDTH
@@ -154,6 +157,13 @@ func _physics_process(_dt: float) -> void:
 	for i in 3:
 		var axis := basis * axes[i]
 		var wheel := wheels[i]
+		# Optional game contact profile. Relieve an idle disc while the other
+		# discs propel the chassis, or while the player explicitly coasts.
+		# Full stop and disabling the profile restore ordinary grip.
+		var relieved := low_scrub and absf(requested[i]) < 0.0001 and (requested.length_squared() > 0.0001 or not brake_zero)
+		var friction := RELIEVED_GRIP if relieved else NORMAL_GRIP
+		if not is_equal_approx(wheel.physics_material_override.friction, friction):
+			wheel.physics_material_override.friction = friction
 		var rate: float = (wheel.angular_velocity - core.angular_velocity).dot(axis)
 		last_rates[i] = rate
 		var torque := clampf((requested[i] - rate) * MOTOR_GAIN, -MOTOR_LIMIT, MOTOR_LIMIT)
