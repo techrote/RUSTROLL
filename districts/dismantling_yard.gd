@@ -8,6 +8,7 @@ const SortingTurntable = preload("res://machinery/sorting_turntable.gd")
 const Weighbridge = preload("res://machinery/weighbridge.gd")
 const InspectionGate = preload("res://machinery/inspection_gate.gd")
 const ScrapShuttle = preload("res://machinery/scrap_shuttle.gd")
+const BankedLink = preload("res://world/banked_link.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -22,6 +23,7 @@ var weighbridge: Node3D
 var inspection_gate: Node3D
 var scrap_shuttle: Node3D
 var reclaimer_drum: RigidBody3D
+var banked_link: Node3D
 
 func _ready() -> void:
 	_make_palette()
@@ -288,6 +290,7 @@ func _build() -> void:
 	_build_countergrade_traverse()
 	_build_scrap_transfer_court()
 	_build_reclaimer_roller()
+	_build_banked_link()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -712,3 +715,14 @@ func _build_reclaimer_roller() -> void:
 		lamp.light_energy=1.
 		lamp.omni_range=8.
 		add_child(lamp)
+
+
+# A continuous cambered collector descent connects the Countergrade crest
+# to the Reclaimer catch without another scripted shuttle or score gate.
+func _build_banked_link() -> void:
+	banked_link = BankedLink.new()
+	banked_link.name = "BankedCollectorLink"
+	banked_link.surface_material = palette.grate
+	banked_link.edge_material = palette.amber
+	banked_link.under_material = palette.rust
+	add_child(banked_link)
