@@ -297,6 +297,7 @@ func _build() -> void:
 	_build_bellows_return()
 	_build_swing_cargo_bay()
 	_build_roller_bridge()
+	_build_solvent_wash()
 	_build_route_wayfinding()
 
 func _build_crane_graveyard() -> void:
@@ -916,6 +917,55 @@ func _build_roller_bridge() -> void:
 	lamp.light_energy=1.25
 	add_child(lamp)
 
+
+# Solvent Wash: an optional west-side traction practice route connected to
+# the original gallery home and rear service alley. Both lanes share level
+# geometry and ordinary approach/return pads. Only their native contact
+# material differs; there is no tyre mode, movement override or score gate.
+func _build_solvent_wash() -> void:
+	_deck("wash_gallery_link",Vector3(-26.6,0,3.3),Vector3(-42,0,3.3),5.4,"grate")
+	_deck("wash_entry_pad",Vector3(-45.7,0,5),Vector3(-33.3,0,5),4.0,"deck")
+	for x in [-43.,-36.]:
+		var wet:bool=x < -40.
+		var id:String="wash_slick" if wet else "wash_dry"
+		var deck:=_deck(id,Vector3(x,0,7),Vector3(x,0,25),5.0,"copper" if wet else "grate",false)
+		var grip:=PhysicsMaterial.new()
+		grip.friction=.04 if wet else .95
+		grip.rough=true
+		deck.physics_material_override=grip
+		for z in [-7.5,-4.5,-1.5,1.5,4.5,7.5]:
+			_box(deck,Vector3(0,.226,z),Vector3(4.1,.018,.15),"amber" if wet else "green")
+		# Solid outer edge only; the end pads permit lane choices and return.
+		var side:float=-1.0 if wet else 1.0
+		_solid(id+"_outer_buffer",Transform3D(Basis.IDENTITY,Vector3(x+side*2.47,.29,16)),Vector3(.24,.58,17.7),"iron")
+	_deck("wash_exit_pad",Vector3(-45.7,0,27),Vector3(-33.3,0,27),4.0,"deck")
+	_deck("wash_service_link",Vector3(-36,0,27),Vector3(-24.25,0,27),5.4,"rust")
+	# Lower continuous catch beneath the narrow separator; its grade runs
+	# outboard to the upper exit, without crossing either driving lane.
+	_deck("wash_separator_catch",Vector3(-39.5,-3.3,7),Vector3(-39.5,-3.3,25),12.0,"iron",false)
+	_deck("wash_catch_link",Vector3(-39.5,-3.3,24),Vector3(-49,-3.3,24),5.0,"iron",false)
+	_deck("wash_escape_grade",Vector3(-49,-3.3,24),Vector3(-49,0,42),5.0,"rust",false)
+	_deck("wash_escape_landing",Vector3(-49,0,42),Vector3(-49,0,44.6),5.0,"deck",false)
+	_deck("wash_escape_turn",Vector3(-49,0,44.6),Vector3(-43,0,44.6),5.2,"deck",false)
+	_deck("wash_escape_join",Vector3(-43,0,44.6),Vector3(-43,0,28.7),4.8,"grate",false)
+	for z in [8.0,16.0,24.0]:
+		for x in [-46.2,-32.8]:
+			_box(self,Vector3(x,2.1,z),Vector3(.36,4.2,.48),"rust")
+		_box(self,Vector3(-39.5,4.21,z),Vector3(13.9,.43,.55),"iron")
+		for x in [-43.,-36.]:
+			_box(self,Vector3(x,3.95,z),Vector3(2.8,.13,.29),"amber" if x < -40. else "green")
+			var lamp:=OmniLight3D.new()
+			lamp.position=Vector3(x,3.72,z)
+			lamp.light_color=Color("#d4ad73") if x < -40. else Color("#c6dcb0")
+			lamp.light_energy=1.
+			lamp.omni_range=7.5
+			add_child(lamp)
+	var stencil = preload("res://world/yard_wayfinding.gd")
+	for lane in [["WashSlick","wash_slick",Color("#edba58"),"SOLVENT / LOW GRIP"],["WashDry","wash_dry",Color("#b5e0b3"),"DRY BYPASS / RETURN"]]:
+		var sign=stencil.new()
+		sign.name=lane[0]
+		add_child(sign)
+		sign.configure(lane[0],lane[1],surfaces[lane[1]],.15,0.,true,lane[3],lane[2])
 
 # Repeated visual language at decision points: yellow climb/skill,
 # cool green clear return, copper warm descent. Each arrow follows the
