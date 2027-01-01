@@ -26,6 +26,7 @@ var enabled := false
 var notice := ""
 var _checkpoint_ticks := 0
 var _pickup_cues := {}
+var _exchange_cue := ""
 var _service_access: Callable
 var _previous_skid_velocity := Vector3.ZERO
 var _skid_sample_valid := false
@@ -201,7 +202,7 @@ func _target_cue(target: Vector3) -> String:
 
 func _pickup_hint(id: String) -> String:
 	if not carried_id().is_empty():
-		return "carry slot full"
+		return "O exchange" if _exchange_cue == "ready" and _part(id).state == "loose" else "carry slot full" + (" · " + _exchange_cue if not _exchange_cue.is_empty() and _part(id).state == "loose" else "")
 	var status: String = _pickup_cues.get(id,"locating")
 	if status == "ready":
 		return "G collect"
@@ -223,7 +224,7 @@ func collect(id := "") -> bool:
 		return false
 	return _transfer(chosen,"carried",bodies[chosen].global_transform)
 
-func _clear(id: String, pose: Transform3D, candidate: Shape3D = null) -> bool:
+func _clear(id: String, pose: Transform3D, candidate: Shape3D = null, relinquished: RigidBody3D = null) -> bool:
 	var item: RigidBody3D = bodies[id]
 	var check := PhysicsShapeQueryParameters3D.new()
 	check.shape = candidate if candidate != null else shapes[id]
@@ -231,8 +232,58 @@ func _clear(id: String, pose: Transform3D, candidate: Shape3D = null) -> bool:
 	check.transform = pose * Transform3D(Basis.IDENTITY,offset)
 	check.collision_mask = 1|2|4|8
 	check.exclude = [item.get_rid()]
+	if is_instance_valid(relinquished):
+		check.exclude = [item.get_rid(), relinquished.get_rid()]
 	check.margin = 0.03
 	return get_world_3d().direct_space_state.intersect_shape(check,1).is_empty()
+
+## Exchange the single carried finite part for the other loose part in place.
+## Query the larger/differently shaped outgoing item against native collision;
+## only the incoming item is excluded, because it will enter custody atomically.
+## A small vertical clearance allowance avoids embedding the outgoing item in
+## the surface on which the other part is resting. Never search away from it.
+func _exchange_probe() -> Dictionary:
+	var outgoing := carried_id()
+	if outgoing.is_empty():
+		return {"status":"empty carry slot"}
+	var incoming: String = Store.SKID_ID if outgoing == Store.ID else Store.ID
+	if _part(incoming).state != "loose":
+		return {"status":"other part is not loose"}
+	if not robot.is_active_player() or not robot.grounded or robot.core.linear_velocity.length() > 0.8 or robot.core.angular_velocity.length() > 1.0:
+		return {"status":"stop grounded"}
+	var target: RigidBody3D = bodies[incoming]
+	if not is_instance_valid(target) or not target.visible or target.freeze:
+		return {"status":"loose body unavailable"}
+	var status := _pickup_status(incoming)
+	if status != "ready":
+		return {"status":status}
+	if target.linear_velocity.length() > 0.25 or target.angular_velocity.length() > 1.0:
+		return {"status":"let part settle"}
+	for lift in [0.08, 0.18, 0.32]:
+		var pose := Transform3D(Basis.IDENTITY,target.global_position + Vector3.UP * lift)
+		if _clear(outgoing,pose,null,target):
+			return {"status":"ready","outgoing":outgoing,"incoming":incoming,"pose":pose}
+	return {"status":"exchange clearance blocked"}
+
+func exchange_loose() -> bool:
+	var probe := _exchange_probe()
+	if probe.status != "ready":
+		notice = "Field exchange unavailable: " + probe.status + "."
+		return false
+	var incoming: String = probe.incoming
+	var outgoing: String = probe.outgoing
+	var next := _snapshot()
+	# One validated roster write for both identities. No intermediate empty /
+	# duplicate carry slot, and on failure neither body changes.
+	next.parts[Store.IDS.find(incoming)] = Store.record("carried",bodies[incoming].global_transform,_part(incoming).condition,Vector3.ZERO,Vector3.ZERO,incoming)
+	next.parts[Store.IDS.find(outgoing)] = Store.record("loose",probe.pose,_part(outgoing).condition,Vector3.ZERO,Vector3.ZERO,outgoing)
+	if not _write(next):
+		return false
+	_apply_record(incoming)
+	_apply_record(outgoing)
+	_exchange_cue = ""
+	notice = "Field exchange: original part left at the other part’s recovery site."
+	return true
 
 func release_spare() -> bool:
 	var id := carried_id()
@@ -422,6 +473,7 @@ func _physics_process(_delta: float) -> void:
 			var pose := Transform3D(Basis.IDENTITY,Store.tray_slot(id))
 			if _clear(id,pose) and _transfer(id,"tray",pose):
 				notice = "Offworld part returned to its marked recovery tray."
+	_exchange_cue = "" if carried_id().is_empty() else str(_exchange_probe().status)
 	_checkpoint_ticks += 1
 	if _checkpoint_ticks >= 60:
 		_checkpoint_ticks = 0
@@ -429,6 +481,10 @@ func _physics_process(_delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_O and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
+			if exchange_loose():
+				get_viewport().set_input_as_handled()
+			return
 		if (event.physical_keycode == KEY_G and collect()) or (event.physical_keycode == KEY_H and release_spare()) or (event.physical_keycode == KEY_J and store_at_workshop()) or (event.physical_keycode == KEY_K and toggle_skid()) or (event.physical_keycode == KEY_L and service_stored_skid()):
 			get_viewport().set_input_as_handled()
 
@@ -460,3 +516,4 @@ func display_text() -> String:
 	if not notice.is_empty():
 		lines.append(notice)
 	return "\n".join(lines)
+
