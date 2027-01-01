@@ -11,6 +11,10 @@ signal motion_sample(snapshot: Dictionary)
 const CoreScript = preload("res://robot/player_core.gd")
 const RADIUS := 0.72
 const MAX_WHEEL_RATE := 17.0
+# Optional high-drive arcade setting: stronger bounded motor, longer rate;
+# overrun coasts rather than regeneratively dragging.
+const OVERDRIVE_WHEEL_RATE := 26.0
+const OVERDRIVE_TORQUE := 58.0
 const MAX_DRIVE_TORQUE := 40.0
 const MAX_STEER_TORQUE := 110.0
 const MAX_BALANCE_TORQUE := 190.0
@@ -57,6 +61,8 @@ var grind_surface := ""
 var grind_guide_force := 0.0
 var grind_exit_force := 0.0
 var command_slide := false
+var command_overdrive := false
+var overdrive_active := false
 var tyre_material: PhysicsMaterial
 var tilt := 0.0
 var assistance := 1.0
@@ -240,6 +246,9 @@ func set_drive_input(throttle: float, steer: float, lean: float, hop: bool, brak
 func set_slide_input(held: bool) -> void:
 	command_slide = held
 
+func set_overdrive_input(held: bool) -> void:
+	command_overdrive = held
+
 func set_skid_input(held: bool) -> void:
 	command_skid = held
 
@@ -344,6 +353,8 @@ func release_drive_input() -> void:
 	command_hop = false
 	command_brake = false
 	command_slide = false
+	command_overdrive = false
+	overdrive_active = false
 	command_skid = false
 	command_air_pitch = 0.0
 	command_righting = false
@@ -366,6 +377,8 @@ func spawn_at(pose: Transform3D) -> void:
 	recover_pending = true
 	_set_sliding(false)
 	command_slide = false
+	command_overdrive = false
+	overdrive_active = false
 	command_skid = false
 	command_air_pitch = 0.0
 	last_air_pitch_torque = 0.0
@@ -434,12 +447,21 @@ func _physics_process(delta: float) -> void:
 	actual_forward = actual_forward.normalized()
 	# Positive W drives toward -Z. Wheel torque is opposed on the chassis.
 	var relative_rate := (wheel.angular_velocity - core.angular_velocity).dot(axis)
-	var target_rate := -throttle * MAX_WHEEL_RATE
+	# High ratio requires the actual supporting tyre, deliberate forward drive
+	# and held H. Brake, slide, reverse and flight retain their normal modes.
+	var overdrive_held := command_overdrive if manual_input else Input.is_action_pressed("overdrive")
+	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	var target_rate := -throttle * (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
 	if brake:
 		target_rate = 0.0
 	var motor := 0.0
 	if brake or absf(throttle) > 0.01:
-		motor = clampf((target_rate - relative_rate) * 6.0, -MAX_DRIVE_TORQUE, MAX_DRIVE_TORQUE)
+		var torque_cap := OVERDRIVE_TORQUE if overdrive_active else MAX_DRIVE_TORQUE
+		motor = clampf((target_rate - relative_rate) * 6.0, -torque_cap, torque_cap)
+	# No regenerative braking against a downhill overrun while this mode is
+	# held. The ordinary brake remains authoritative; only the axle torque pair acts.
+	if overdrive_active:
+		motor = minf(motor, 0.0)
 	last_drive_torque = motor
 	wheel.apply_torque(axis * motor)
 	core.apply_torque(-axis * motor)
@@ -525,7 +547,7 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"overdrive": overdrive_active, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
