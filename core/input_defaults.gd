@@ -4,7 +4,7 @@ static func install() -> void:
 		"roll_left": [KEY_A, KEY_LEFT], "roll_right": [KEY_D, KEY_RIGHT],
 		"lean_left": [KEY_Q], "lean_right": [KEY_E], "hop": [KEY_SPACE],
 		"brake": [KEY_SHIFT], "slide": [KEY_C], "deploy_skid": [KEY_V], "recover": [KEY_R],
-		"overdrive": [KEY_H], "service_pivot": [KEY_G], "self_right": [KEY_Y],
+		"overdrive": [KEY_H], "precision_drive": [KEY_T], "service_pivot": [KEY_G], "self_right": [KEY_Y],
 		"air_pitch_up": [KEY_I], "air_pitch_down": [KEY_K],
 		"camera_left": [KEY_Z], "camera_right": [KEY_X], "camera_center": [KEY_B], "camera_motion_toggle": [KEY_M]}
 	for action: String in keys:

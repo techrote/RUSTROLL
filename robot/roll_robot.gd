@@ -12,6 +12,9 @@ const CoreScript = preload("res://robot/player_core.gd")
 const ChargeFeedback = preload("res://robot/roll_charge_feedback.gd")
 const RADIUS := 0.72
 const MAX_WHEEL_RATE := 17.0
+# Optional held precision drive for the fictional one-wheel game. Reuse
+# the same native torque pair and normal tyre, at a slower target rate.
+const PRECISION_WHEEL_RATE := 4.6
 # Optional high-drive arcade setting: stronger bounded motor, longer rate;
 # overrun coasts rather than regeneratively dragging.
 const OVERDRIVE_WHEEL_RATE := 26.0
@@ -70,6 +73,7 @@ var grind_exit_force := 0.0
 var command_slide := false
 var command_overdrive := false
 var overdrive_active := false
+var precision_active := false
 var command_pivot := false
 var pivot_active := false
 var last_yaw_torque := 0.0
@@ -371,6 +375,7 @@ func release_drive_input() -> void:
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	precision_active = false
 	command_pivot = false
 	pivot_active = false
 	last_yaw_torque = 0.0
@@ -400,6 +405,7 @@ func spawn_at(pose: Transform3D) -> void:
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	precision_active = false
 	command_pivot = false
 	pivot_active = false
 	last_yaw_torque = 0.0
@@ -481,8 +487,13 @@ func _physics_process(delta: float) -> void:
 	# High ratio requires the actual supporting tyre, deliberate forward drive
 	# and held H. Brake, slide, reverse and flight retain their normal modes.
 	var overdrive_held := command_overdrive if manual_input else Input.is_action_pressed("overdrive")
-	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and support
-	var target_rate := -throttle * (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
+	# Hold T for deliberate slower contact travel (including reverse). No
+	# synthetic speed clamp; tyre slip/grade still determine real movement.
+	# Brake, pivot, slide, hop or loss of support disable this optional mode.
+	precision_active = not manual_input and Input.is_action_pressed("precision_drive") and absf(throttle) > 0.05 and support and not brake and not sliding and not slide_held and not pivot_active and not hop and not hop_was_held
+	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and support and not precision_active
+	var rate_limit := PRECISION_WHEEL_RATE if precision_active else (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
+	var target_rate := -throttle * rate_limit
 	if brake or pivot_active:
 		target_rate = 0.0
 	var motor := 0.0
@@ -582,7 +593,7 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"overdrive": overdrive_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"overdrive": overdrive_active, "precision": precision_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
