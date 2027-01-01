@@ -216,6 +216,13 @@ func _build() -> void:
 	_deck("east_transfer", Vector3(7.4, 1.32, -72), Vector3(7.4, 1.32, -83), 9.0, "grate")
 	_deck("east_chute_b", Vector3(7.4, 1.32, -83), Vector3(6.1, 0, -101), 9.0, "rust")
 	_deck("finish", Vector3(0, 0, -101), Vector3(0, 0, -115), 22, "deck")
+	# The original east lane now has a readable, banked outer strip. It tapers
+	# to its original level at summit and finish instead of adding a hard wall.
+	var banks=preload("res://world/chute_banks.gd").new()
+	banks.name="EastChuteBanks"
+	banks.deck_material=palette.rust
+	banks.stripe_material=palette.amber
+	add_child(banks)
 	# Sorting Gallery: a complete ground-level return from the finish, outside
 	# the chute catch. Geometrically continuous ramps, wide flat turning pads,
 	# and two freight tunnels make the progression loop possible without reset.
