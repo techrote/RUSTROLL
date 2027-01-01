@@ -12,6 +12,7 @@ var robot: Node3D
 var progression: Node
 var trip := 0 # 0 lower dock, 1 ascending, 2 upper dock, -1 returning
 var empty_ticks := 0
+var return_with_rider := false
 var speed := 0.0
 var lift_light: StandardMaterial3D
 var availability := false
@@ -77,10 +78,20 @@ func _within_platform() -> bool:
 	return absf(local.x) < WIDTH * 0.5 + 0.3 and absf(local.z) < LENGTH * 0.5 + 0.3 and local.y > -0.2 and local.y < 2.5
 
 func interact() -> bool:
-	if not availability or trip != 0 or not _aboard() or robot.core.linear_velocity.length() > 0.8 or not is_instance_valid(progression):
+	if not availability or trip not in [0, 2] or not _aboard() or robot.core.linear_velocity.length() > 0.8 or not is_instance_valid(progression):
 		return false
+	# A paid shuttle is a reversible shortcut. Explicitly return the
+	# stationary rider from the upper dock; never purchase again or synthesize
+	# an entry/summit/finish marker. Empty auto-return retains its old path.
+	if trip == 2:
+		if not _unlocked():
+			return false
+		return_with_rider = true
+		trip = -1
+		return true
 	if not _unlocked() and not progression.buy_available_shortcut(Store.LIFT_ID, availability):
 		return false
+	return_with_rider = false
 	trip = 1
 	return true
 
@@ -97,12 +108,14 @@ func _physics_process(delta: float) -> void:
 		position = position.move_toward(goal, maxf(0.08, speed) * delta)
 		if position.is_equal_approx(goal):
 			trip = 2 if trip == 1 else 0
+			return_with_rider = false
 			empty_ticks = 0
 			speed = 0.0
 	elif trip == 2:
 		# Wait until robot is actually off the platform, not merely bouncing.
 		empty_ticks = 0 if _within_platform() else empty_ticks + 1
 		if empty_ticks >= 120:
+			return_with_rider = false
 			trip = -1
 	var lamp := Color("#d9ab53") if not _unlocked() else Color("#85db9f")
 	if trip == 1 or trip == -1:
@@ -113,11 +126,11 @@ func _physics_process(delta: float) -> void:
 
 func status_text() -> String:
 	if trip == 1:
-		return "Freight shuttle ascending — stay aboard, brake"
+		return "Freight shuttle ascending â€” stay aboard, brake"
 	if trip == -1:
-		return "Freight shuttle returning (empty)"
+		return "Freight shuttle descending - stay aboard, brake" if return_with_rider else "Freight shuttle returning (empty)"
 	if trip == 2:
-		return "Freight shuttle upper dock — exit west, then cross summit"
+		return "Freight shuttle upper dock - exit west to summit; or brake aboard, F to descend"
 	if _unlocked():
-		return "Freight shuttle unlocked — cross entry, east dock; board, brake, F"
+		return "Freight shuttle unlocked â€” cross entry, east dock; board, brake, F"
 	return "Freight shuttle: earn a descent; cross entry then east dock, board, brake, F (30 points)"
