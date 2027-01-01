@@ -7,6 +7,7 @@ const CraneBridge = preload("res://machinery/crane_bridge.gd")
 const SortingTurntable = preload("res://machinery/sorting_turntable.gd")
 const Weighbridge = preload("res://machinery/weighbridge.gd")
 const InspectionGate = preload("res://machinery/inspection_gate.gd")
+const ScrapShuttle = preload("res://machinery/scrap_shuttle.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -19,6 +20,7 @@ var maintenance_belts: Dictionary = {}
 var sorting_turntable: StaticBody3D
 var weighbridge: Node3D
 var inspection_gate: Node3D
+var scrap_shuttle: Node3D
 
 func _ready() -> void:
 	_make_palette()
@@ -283,6 +285,7 @@ func _build() -> void:
 	_build_weighbridge()
 	_build_inspection_bypass()
 	_build_countergrade_traverse()
+	_build_scrap_transfer_court()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -604,3 +607,41 @@ func _build_countergrade_traverse() -> void:
 	_solid("countergrade_landing_guard",Transform3D(Basis.IDENTITY,Vector3(74.85,.25,7)),Vector3(.32,.5,3.6),"rust")
 	_drum(Vector3(75,0,19),1.05,3.4)
 
+# Scrap transfer court: a manual transverse shuttle obstructs the central
+# line until displaced by actual contact. The broad side docks remain
+# traversable and a separate ground-level west road reconnects to the
+# existing weighbridge service road; no route or progression gates change.
+func _build_scrap_transfer_court() -> void:
+	_deck("scrap_court_entry",Vector3(46,0,30.9),Vector3(46,0,39),8.4,"rust")
+	_deck("scrap_court",Vector3(46,0,39),Vector3(46,0,53),20.0,"deck")
+	_deck("scrap_court_exit",Vector3(46,0,53),Vector3(46,0,62),8.0,"grate")
+	_deck("scrap_upper_turn",Vector3(46,0,59),Vector3(46,0,67),13.0,"deck")
+	_deck("scrap_return_link",Vector3(46,0,63),Vector3(32,0,63),8.0,"rust")
+	_deck("scrap_return_turn",Vector3(32,0,67),Vector3(32,0,58),11.0,"deck")
+	_deck("scrap_return",Vector3(32,0,58),Vector3(32,0,40.3),7.0,"grate")
+	scrap_shuttle = ScrapShuttle.new()
+	scrap_shuttle.name = "ManualScrapShuttle"
+	scrap_shuttle.position = Vector3(46,0,48.5)
+	add_child(scrap_shuttle)
+	# Mark the transverse movement bay and the through line on the actual
+	# deck. Only the metal edge guards are collidable, outside the openings.
+	for z in [41.0,44.0,54.5,58.0]:
+		_box(self,Vector3(46,.025,z),Vector3(3.0,.032,.15),"green")
+	for x in [40.0,42.5,49.5,52.0]:
+		_box(self,Vector3(x,.025,46.3),Vector3(.18,.03,2.5),"amber")
+	for x in [36.25,55.75]:
+		_solid("scrap_court_buffer",Transform3D(Basis.IDENTITY,Vector3(x,.30,45.0)),Vector3(.28,.6,11.0),"rust")
+	for z in [41.0,52.0]:
+		for x in [35.5,56.5]:
+			_box(self,Vector3(x,2.85,z),Vector3(.56,5.7,.58),"iron")
+		_box(self,Vector3(46,5.65,z),Vector3(21.5,.65,.70),"rust")
+		_box(self,Vector3(46,5.25,z),Vector3(4.5,.16,.41),"amber" if z<50 else "green")
+		var lamp := OmniLight3D.new()
+		lamp.light_color=Color("#d8b48d") if z<50 else Color("#c2d9ad")
+		lamp.light_energy=1.2
+		lamp.omni_range=13.0
+		lamp.position=Vector3(46,5.0,z)
+		add_child(lamp)
+	_drum(Vector3(58,0,42),1.2,4.0)
+	_drum(Vector3(58,0,51),1.0,3.2)
+	_marker("yard_scrap_court", "station", Vector3(46,1.0,42.0), Vector3(8,2.4,2.0))
