@@ -9,6 +9,7 @@ signal part_fitted(part_id: String, mount_id: String, condition: float)
 signal motion_sample(snapshot: Dictionary)
 
 const CoreScript = preload("res://robot/player_core.gd")
+const ChargeFeedback = preload("res://robot/roll_charge_feedback.gd")
 const RADIUS := 0.72
 const MAX_WHEEL_RATE := 17.0
 # Optional high-drive arcade setting: stronger bounded motor, longer rate;
@@ -55,6 +56,7 @@ var wheel: RigidBody3D
 var axle: HingeJoint3D
 var head: Node3D
 var eye: MeshInstance3D
+var charge_feedback: Node3D
 var heading := Vector3.FORWARD
 var grounded := false
 var charge := 0.0
@@ -177,6 +179,9 @@ func _build() -> void:
 	shell.rotation.z = 0.035
 	_box(core, Vector3(0.94, 0.13, 0.72), Vector3(0, 0.64, 0), iron)
 	_box(core, Vector3(0.63, 0.12, 0.48), Vector3(0, 1.22, 0), iron)
+	charge_feedback = ChargeFeedback.new()
+	charge_feedback.name = "ChargeFeedback"
+	core.add_child(charge_feedback)
 	# Twin offset articulated-looking linkage; these are decorative, not
 	# separate simulated spring links. The axle below is the true joint.
 	for side in [-1.0, 1.0]:
@@ -389,6 +394,8 @@ func spawn_at(pose: Transform3D) -> void:
 	if recover_pending:
 		return
 	recover_pending = true
+	# Dark during a pending recovery; this is presentation only.
+	if is_instance_valid(charge_feedback): charge_feedback.set_charge(0.0)
 	_set_sliding(false)
 	command_slide = false
 	command_overdrive = false
@@ -556,6 +563,8 @@ func _physics_process(delta: float) -> void:
 			hops += 1
 		charge = 0.0
 	hop_was_held = hop
+	# Four readable shell cells consume the actual gameplay charge; no input or physics.
+	if is_instance_valid(charge_feedback): charge_feedback.set_charge(charge)
 	# Visible compression of the two decorative spring barrels. Never resize
 	# a collision shape or drive a transform of either physical body.
 	for spring in spring_mesh:
