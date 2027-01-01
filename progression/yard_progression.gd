@@ -8,6 +8,7 @@ const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
+const VERSATILITY_BONUS := 15
 const ENTRY_Z := -62.0
 const MIN_FORWARD_M := 30.0
 const MAX_SAMPLE_STEP := 2.0
@@ -178,6 +179,21 @@ func _physics_process(_delta: float) -> void:
 	if _bound:
 		_settle(Engine.get_physics_frames())
 
+## The same route must be physically completed with both bare and fitted
+## equipment. Assistance variants and serviced/unserviced skids are not
+## separate families; historical unclassified V1 PBs prove neither.
+func _route_equipment(route_id: String, bests: Dictionary) -> int:
+	var mask := 0
+	for key in bests:
+		var fields: PackedStringArray = key.split(":")
+		if fields[0] != route_id:
+			continue
+		if fields.size() == 2:
+			mask |= 1
+		elif fields.size() == 3 and fields[2] in ["skid", "skid-serviced"]:
+			mask |= 2
+	return mask
+
 func _settle(frame: int) -> void:
 	if _pending.is_empty() or frame <= _pending.frame:
 		return
@@ -188,12 +204,15 @@ func _settle(frame: int) -> void:
 		return
 	var key := "%s:%s" % [earned.route, earned.profile]
 	var first_circuit: bool = data.completed.size() == 1 and not data.completed.has(earned.route)
-	var award := int(earned.points) + (CIRCUIT_BONUS if first_circuit else 0)
+	var mask := _route_equipment(earned.route, data.bests)
+	var new_family := 2 if earned.profile.contains(":") else 1
+	var versatile := mask != 3 and (mask | new_family) == 3
+	var award := int(earned.points) + (CIRCUIT_BONUS if first_circuit else 0) + (VERSATILITY_BONUS if versatile else 0)
 	var next: Dictionary = data.duplicate(true)
 	next.balance = mini(Store.MAX_POINTS, next.balance + award)
 	next.completed[earned.route] = mini(Store.MAX_POINTS, int(next.completed.get(earned.route, 0)) + 1)
 	next.bests[key] = maxi(int(next.bests.get(key, 0)), earned.points)
-	_bank_retry = {"data":next, "route":earned.route, "points":earned.points, "award":award, "circuit":first_circuit}
+	_bank_retry = {"data":next, "route":earned.route, "points":earned.points, "award":award, "circuit":first_circuit, "versatile":versatile}
 	retry_pending_bank()
 
 ## U retries only a validated, settled game receipt. It never scores a new
@@ -218,6 +237,8 @@ func retry_pending_bank() -> bool:
 	state = "%s banked +%d • Return to climb" % [receipt.route.capitalize(), receipt.points]
 	if receipt.circuit:
 		state = "%s banked +%d +%d Yard Circuit • Return to climb" % [receipt.route.capitalize(), receipt.points, CIRCUIT_BONUS]
+	if receipt.versatile:
+		state = "%s banked +%d +%d Equipment Mastery • Return to climb" % [receipt.route.capitalize(), receipt.points, VERSATILITY_BONUS]
 	banked.emit(receipt.route, receipt.award)
 	changed.emit()
 	return true
@@ -277,6 +298,8 @@ func display_text() -> String:
 	if legacy_west > 0 or legacy_east > 0:
 		best_text += " · Legacy setup W %s / E %s" % [str(legacy_west) if legacy_west > 0 else "–", str(legacy_east) if legacy_east > 0 else "–"]
 	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
-	return "Bank %d | Summit %s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, best_text, state, progress,
+	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
+		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
+	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, progress,
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
