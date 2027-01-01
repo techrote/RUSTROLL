@@ -12,7 +12,20 @@ const MAX_RATE := 18.0
 const MOTOR_GAIN := 2.0
 const NORMAL_GRIP := 0.62
 const RELIEVED_GRIP := 0.08
+const STANCE_WIDE := deg_to_rad(14.0)
+const STANCE_NARROW := deg_to_rad(36.0)
+const STANCE_GAIN := 220.0
+const STANCE_DAMP := 26.0
+const STANCE_I_GAIN := 100.0
+const STANCE_TORQUE_LIMIT := 65.0
 @export var low_scrub := false
+@export var variable_stance := false
+var stance_target := (CANT - STANCE_WIDE) / (STANCE_NARROW - STANCE_WIDE)
+var stance_control := stance_target
+var stance_torques := Vector3.ZERO
+var stance_integral := Vector3.ZERO
+var legs: Array[RigidBody3D] = []
+var stance_joints: Array[HingeJoint3D] = []
 var core: RigidBody3D
 var wheels: Array[RigidBody3D] = []
 var joints: Array[HingeJoint3D] = []
@@ -101,23 +114,83 @@ func _build() -> void:
 		_visual(wheel, cap, Color(0.9, 0.56, 0.22), Transform3D(_along_y(axis), axis * (WIDTH * 0.63)))
 		var arm := BoxMesh.new()
 		arm.size = Vector3(0.13, (center - core.position).length(), 0.16)
-		_visual(core, arm, Color(0.37, 0.39, 0.34), Transform3D(_along_y((center - core.position).normalized()), (center - core.position) * 0.5))
+		var leg_direction := (center - core.position).normalized()
+		var axle_parent: RigidBody3D = core
+		if variable_stance:
+			# Real game jointed arm. No collision between its internal links.
+			var leg := _body(self, "StanceArm%d" % (i + 1), (center + core.position) * 0.5, 1.0, 0.5)
+			leg.collision_layer = 0
+			leg.collision_mask = 0
+			var arm_shape := BoxShape3D.new()
+			arm_shape.size = arm.size
+			_shape(leg, arm_shape, _along_y(leg_direction))
+			_visual(leg, arm, Color(0.37, 0.39, 0.34), Transform3D(_along_y(leg_direction), Vector3.ZERO))
+			var pivot := HingeJoint3D.new()
+			pivot.name = "Splay%d" % (i + 1)
+			pivot.position = core.position
+			pivot.basis = Basis.looking_at(-r.cross(Vector3.UP), Vector3.UP)
+			add_child(pivot)
+			pivot.node_a = pivot.get_path_to(core)
+			pivot.node_b = pivot.get_path_to(leg)
+			pivot.exclude_nodes_from_collision = true
+			pivot.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)
+			pivot.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, -deg_to_rad(23.0))
+			pivot.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, deg_to_rad(23.0))
+			legs.append(leg)
+			stance_joints.append(pivot)
+			axle_parent = leg
+		else:
+			_visual(core, arm, Color(0.37, 0.39, 0.34), Transform3D(_along_y(leg_direction), (center - core.position) * 0.5))
 		var joint := HingeJoint3D.new()
 		joint.name = "Axle%d" % (i + 1)
 		joint.position = center
 		joint.basis = Basis.looking_at(-axis, Vector3.UP)
 		add_child(joint)
-		joint.node_a = joint.get_path_to(core)
+		joint.node_a = joint.get_path_to(axle_parent)
 		joint.node_b = joint.get_path_to(wheel)
 		joint.exclude_nodes_from_collision = true
 		joints.append(joint)
 		wheels.append(wheel)
 
+func set_stance(value: float) -> void:
+	if variable_stance and is_finite(value):
+		stance_target = clampf(value, 0.0, 1.0)
+
+func _stance_angle(i: int) -> float:
+	var offset := core.global_basis.inverse() * (wheels[i].global_position - core.global_position)
+	return atan2(-offset.y, offset.dot(radial[i]))
+
+func _update_stance(dt: float) -> void:
+	if not variable_stance:
+		return
+	stance_control = move_toward(stance_control, stance_target, dt * 0.8)
+	var wanted := lerpf(STANCE_WIDE, STANCE_NARROW, stance_control)
+	for i in 3:
+		var axis := core.global_basis * radial[i].cross(Vector3.UP)
+		var rate := (legs[i].angular_velocity - core.angular_velocity).dot(axis)
+		var error := _stance_angle(i) - wanted
+		stance_integral[i] = clampf(stance_integral[i] + error * dt * STANCE_I_GAIN, -42.0, 42.0)
+		var torque := clampf(error * STANCE_GAIN + stance_integral[i] - rate * STANCE_DAMP, -STANCE_TORQUE_LIMIT, STANCE_TORQUE_LIMIT)
+		legs[i].apply_torque(axis * torque)
+		core.apply_torque(-axis * torque)
+		stance_torques[i] = torque
+
+func _core_axis(i: int) -> Vector3:
+	if variable_stance:
+		return core.global_basis.inverse() * legs[i].global_basis * axes[i]
+	return axes[i]
+
+func _footprint(i: int) -> float:
+	if variable_stance:
+		var offset := core.global_basis.inverse() * (wheels[i].global_position - core.global_position)
+		return maxf(0.05, offset.dot(radial[i]))
+	return FOOTPRINT
+
 func mixer(planar: Vector3, yaw_rate: float) -> Vector3:
 	var rates := Vector3.ZERO
 	for i in 3:
-		var tangent := axes[i].cross(Vector3.UP).normalized()
-		rates[i] = (planar.dot(tangent) + FOOTPRINT * yaw_rate) / RADIUS
+		var tangent := _core_axis(i).cross(Vector3.UP).normalized()
+		rates[i] = (planar.dot(tangent) + _footprint(i) * yaw_rate) / RADIUS
 	return rates / maxf(1.0, maxf(absf(rates.x), maxf(absf(rates.y), absf(rates.z))) / MAX_RATE)
 
 # Rigid canted tyres have lateral scrub: the continuous ideal mixer is
@@ -140,7 +213,7 @@ func set_motor_rates(rates: Vector3, brake := true) -> void:
 	requested = rates.clamp(Vector3.ONE * -MAX_RATE, Vector3.ONE * MAX_RATE)
 	brake_zero = brake
 
-func _physics_process(_dt: float) -> void:
+func _physics_process(dt: float) -> void:
 	if not is_instance_valid(core):
 		return
 	if not manual:
@@ -152,10 +225,14 @@ func _physics_process(_dt: float) -> void:
 		if Input.is_physical_key_pressed(KEY_2):
 			requested = Vector3(-9.0, 9.0, 0)
 		brake_zero = not Input.is_physical_key_pressed(KEY_C)
+		if variable_stance:
+			set_stance(stance_target + dt * 0.6 * (float(Input.is_physical_key_pressed(KEY_X)) - float(Input.is_physical_key_pressed(KEY_Z))))
+	_update_stance(dt)
 	var basis := core.global_basis.orthonormalized()
 	heading = -basis.z
 	for i in 3:
-		var axis := basis * axes[i]
+		var axle_parent := legs[i] if variable_stance else core
+		var axis := axle_parent.global_basis.orthonormalized() * axes[i]
 		var wheel := wheels[i]
 		# Optional game contact profile. Relieve an idle disc while the other
 		# discs propel the chassis, or while the player explicitly coasts.
@@ -164,20 +241,26 @@ func _physics_process(_dt: float) -> void:
 		var friction := RELIEVED_GRIP if relieved else NORMAL_GRIP
 		if not is_equal_approx(wheel.physics_material_override.friction, friction):
 			wheel.physics_material_override.friction = friction
-		var rate: float = (wheel.angular_velocity - core.angular_velocity).dot(axis)
+		var rate: float = (wheel.angular_velocity - axle_parent.angular_velocity).dot(axis)
 		last_rates[i] = rate
 		var torque := clampf((requested[i] - rate) * MOTOR_GAIN, -MOTOR_LIMIT, MOTOR_LIMIT)
 		if absf(requested[i]) < 0.0001 and not brake_zero:
 			torque = 0.0
 		wheel.apply_torque(axis * torque)
-		core.apply_torque(-axis * torque)
+		axle_parent.apply_torque(-axis * torque)
 		last_torques[i] = torque
 
 func get_motion_snapshot() -> Dictionary:
 	var contacts: Array[int] = []
 	for wheel in wheels:
 		contacts.append(wheel.get_contact_count())
-	return {"position": core.global_position, "velocity": core.linear_velocity,
+	var actual_stance := Vector3.ZERO
+	var footprint := Vector3.ONE * FOOTPRINT
+	for i in 3:
+		actual_stance[i] = _stance_angle(i) if variable_stance else CANT
+		footprint[i] = _footprint(i)
+	return {"stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
+		"position": core.global_position, "velocity": core.linear_velocity,
 		"yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
 		"wheel_contacts": contacts, "rates": last_rates, "torques": last_torques,
 		"requested": requested, "brake_zero": brake_zero}

@@ -36,13 +36,22 @@ func _ready() -> void:
 	for i in range(-14, 15, 2):
 		_mark(Vector3(i, 0.003, 0), Vector3(0.025, 0.005, 30))
 		_mark(Vector3(0, 0.003, i), Vector3(30, 0.005, 0.025))
-	robot = Crab.new()
-	add_child(robot)
+	_spawn_crab(true)
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.current = true
 	camera.fov = 58
 	_camera_follow(1.0)
+func _spawn_crab(articulated: bool) -> void:
+	var relieved := false
+	if is_instance_valid(robot):
+		relieved = robot.low_scrub
+		remove_child(robot)
+		robot.queue_free()
+	robot = Crab.new()
+	robot.variable_stance = articulated
+	robot.low_scrub = relieved
+	add_child(robot)
 func _mark(pos: Vector3, size: Vector3) -> void:
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -79,11 +88,13 @@ func _process(delta: float) -> void:
 	_camera_follow(delta)
 	var s: Dictionary = robot.get_motion_snapshot()
 	var c: Array = s.wheel_contacts
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
-		"ON" if robot.low_scrub else "OFF", s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
+		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R:
 			get_tree().reload_current_scene()
 		elif event.physical_keycode == KEY_T and is_instance_valid(robot):
 			robot.low_scrub = not robot.low_scrub
+		elif event.physical_keycode == KEY_V and is_instance_valid(robot):
+			_spawn_crab(not robot.variable_stance)
