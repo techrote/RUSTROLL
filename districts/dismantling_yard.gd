@@ -21,6 +21,7 @@ var sorting_turntable: StaticBody3D
 var weighbridge: Node3D
 var inspection_gate: Node3D
 var scrap_shuttle: Node3D
+var reclaimer_drum: RigidBody3D
 
 func _ready() -> void:
 	_make_palette()
@@ -286,6 +287,7 @@ func _build() -> void:
 	_build_inspection_bypass()
 	_build_countergrade_traverse()
 	_build_scrap_transfer_court()
+	_build_reclaimer_roller()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -645,3 +647,68 @@ func _build_scrap_transfer_court() -> void:
 	_drum(Vector3(58,0,42),1.2,4.0)
 	_drum(Vector3(58,0,51),1.0,3.2)
 	_marker("yard_scrap_court", "station", Vector3(46,1.0,42.0), Vector3(8,2.4,2.0))
+
+# Reclaimer roller drop: actual loose cylindrical stock enters gravity chute.
+# Unlike the guided transfer shuttle, the drum turns and travels freely.
+func _build_reclaimer_roller() -> void:
+	_deck("reclaimer_feed",Vector3(48,0,63),Vector3(63,0,63),8.0,"grate")
+	_deck("reclaimer_fall",Vector3(63,0,63),Vector3(75,-1.5,63),8.0,"rust")
+	_deck("reclaimer_bottom",Vector3(75,-1.5,63),Vector3(81,-1.5,63),8.0,"deck")
+	_deck("reclaimer_return_turn",Vector3(79,-1.5,63),Vector3(79,-1.5,54),10.0,"deck")
+	_deck("reclaimer_return",Vector3(74,-1.5,56),Vector3(59,0,56),9.0,"grate")
+	_deck("reclaimer_join",Vector3(59,0,56),Vector3(48,0,56),9.0,"rust")
+	reclaimer_drum = RigidBody3D.new()
+	reclaimer_drum.name = "ReclaimerDrum"
+	reclaimer_drum.mass = 2.0
+	reclaimer_drum.position = Vector3(59,0.57,63)
+	reclaimer_drum.rotation.x = PI/2.0
+	reclaimer_drum.collision_layer = 1
+	reclaimer_drum.collision_mask = 1 | 2 | 4
+	reclaimer_drum.contact_monitor = true
+	reclaimer_drum.max_contacts_reported = 12
+	reclaimer_drum.linear_damp = .12
+	reclaimer_drum.angular_damp = .15
+	var pm := PhysicsMaterial.new()
+	pm.friction = .85
+	pm.bounce = .02
+	reclaimer_drum.physics_material_override = pm
+	add_child(reclaimer_drum)
+	var shape := CylinderShape3D.new()
+	shape.radius = .56
+	shape.height = 1.65
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	reclaimer_drum.add_child(col)
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = .56
+	mesh.bottom_radius = .56
+	mesh.height = 1.65
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.material_override = palette.rust
+	reclaimer_drum.add_child(visual)
+	for y in [-.69,.69]:
+		var ring := CylinderMesh.new()
+		ring.top_radius=.56
+		ring.bottom_radius=.56
+		ring.height=.18
+		var vi := MeshInstance3D.new()
+		vi.mesh=ring
+		vi.position.y=y
+		vi.material_override=palette.iron
+		reclaimer_drum.add_child(vi)
+	_box(reclaimer_drum,Vector3(0,0,.55),Vector3(.40,1.48,.025),"amber")
+	# Low containment bumper at the bottom; adjacent return mouth is open.
+	_solid("reclaimer_end_stop",Transform3D(Basis.IDENTITY,Vector3(81,-1.1,63)),Vector3(.4,.8,7.7),"iron")
+	for x in [64.,68.,72.,76.]:
+		var h: float=-minf((x-63.)/12.,1.)*1.5
+		_box(self,Vector3(x,h+.032,63),Vector3(.17,.03,3.4),"amber")
+		for z in [58.9,67.1]:
+			_box(self,Vector3(x,h+2.,z),Vector3(.42,4.,.52),"rust")
+		_box(self,Vector3(x,h+4.,63),Vector3(.5,.46,8.7),"iron")
+		var lamp:=OmniLight3D.new()
+		lamp.position=Vector3(x,h+3.65,63)
+		lamp.light_color=Color("#d7bb85")
+		lamp.light_energy=1.
+		lamp.omni_range=8.
+		add_child(lamp)
