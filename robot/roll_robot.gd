@@ -66,6 +66,7 @@ var charge := 0.0
 var hop_was_held := false
 var brake := false
 var sliding := false
+var slide_coast_active := false
 var grinding := false
 var grind_surface := ""
 var grind_guide_force := 0.0
@@ -305,6 +306,7 @@ func _update_skid(wanted: bool) -> void:
 	skid_deployed = wanted
 
 func _set_sliding(value: bool) -> void:
+	slide_coast_active = false
 	sliding = value
 	if not sliding:
 		_clear_grind()
@@ -504,6 +506,14 @@ func _physics_process(delta: float) -> void:
 	# held. The ordinary brake remains authoritative; only the axle torque pair acts.
 	if overdrive_active:
 		motor = minf(motor, 0.0)
+	# A held slide is a coast-through transition, not an automatic speed
+	# governor. Keep forward/reverse drive available below target, but do
+	# not apply motor torque against an already faster matching spin.
+	# Deliberate brake retains its full opposed torque.
+	if sliding and support and not brake and absf(throttle) > 0.01:
+		slide_coast_active = motor * throttle > 0.0
+		motor = minf(motor, 0.0) if throttle > 0.0 else maxf(motor, 0.0)
+
 	last_drive_torque = motor
 	wheel.apply_torque(axis * motor)
 	core.apply_torque(-axis * motor)
@@ -593,7 +603,7 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"overdrive": overdrive_active, "precision": precision_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"overdrive": overdrive_active, "precision": precision_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "slide_coast": slide_coast_active, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
