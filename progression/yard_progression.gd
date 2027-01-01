@@ -21,6 +21,7 @@ const CIRCUIT_BONUS := 25
 const VERSATILITY_BONUS := 15
 const ENTRY_Z := -62.0
 const MIN_FORWARD_M := 30.0
+const MIN_GROUNDED_SAMPLES := 20
 const MAX_SAMPLE_STEP := 2.0
 
 var save_path := "user://rustroll-progression-v1.json"
@@ -165,7 +166,7 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 			changed.emit()
 			return
 		if id == "yard_" + route_id + "_exit" and kind == "exit" and not _run.is_empty():
-			if _run.route != route_id or _run.meters < MIN_FORWARD_M or _run.grounded < 20 or _run.profile != _profile():
+			if _run.route != route_id or _run.meters < MIN_FORWARD_M or _run.grounded < MIN_GROUNDED_SAMPLES or _run.profile != _profile():
 				_clear_attempt("Invalid finish; climb again")
 				return
 			# Defer one physics frame so an overlapping recovery or bail can
@@ -597,6 +598,35 @@ func passport_text(across_assists:bool=false) -> String:
 	lines.append(state)
 	lines.append(navigation_text())
 	return "\n".join(lines)
+
+## Compact racing HUD: presentation only, derived from the same accepted
+## progression observer. A finish still requires its matching physical marker.
+func active_descent_text() -> String:
+	if _run.is_empty():
+		return ""
+	var route: String = _run.route
+	var heading := "%s descent | Bank %d" % [route.capitalize(), data.balance]
+	if not _pending.is_empty():
+		return heading + "\nFinish pending — not credited\n" + descent_receipt_text()
+	var best: int = data.bests.get("%s:%s" % [route, _run.profile], 0)
+	var distance_left := maxf(0.0, MIN_FORWARD_M - float(_run.meters))
+	var support_left := maxi(0, MIN_GROUNDED_SAMPLES - int(_run.grounded))
+	var goal: String
+	if _profile() != _run.profile:
+		goal = "Setup changed; attempt cannot bank"
+	elif distance_left > 0.0 or support_left > 0:
+		# Round up rather than show zero while just below the exact limit.
+		goal = "Finish requirements: %.1f m forward + %d support samples left" % [ceilf(distance_left * 10.0) / 10.0, support_left]
+	else:
+		goal = "Motion requirements met — cross matching finish forward"
+	var tricks := "Grind %s | Hop landing %s | Trick bonus +%d" % [
+		"earned" if _tricks.earned_grind else "+6",
+		"earned" if _tricks.earned_landing else "+5", _tricks.points()]
+	var text := "%s\n%.1f m progress | %.1f m/s peak\nScore est %d (not banked) | PB %s\n%s\n%s\n%s" % [
+		heading, _run.meters, _run.peak, _estimated_points(), str(best) if best > 0 else "–", goal, navigation_text(), tricks]
+	if not save_ok:
+		text += "\nSave unavailable — this session cannot credit"
+	return text
 
 func display_text() -> String:
 	var progress := ""

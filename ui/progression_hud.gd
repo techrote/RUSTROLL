@@ -27,6 +27,9 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(session):
 		var mode: String = ServiceNavigation.MODES[service_focus_index]
 		if passport_mode == 0:
-			text = session.display_text() + "\nP track [" + mode + "] • " + session.service_navigation_text(mode) + "\nF2 PB passport"
+			var descent: String = session.active_descent_text()
+			# Keep the drive-critical information in view during a descent;
+			# normal service/custody guidance returns as soon as the run clears.
+			text = descent + "\nF2 PB passport" if not descent.is_empty() else session.display_text() + "\nP track [" + mode + "] • " + session.service_navigation_text(mode) + "\nF2 PB passport"
 		else:
 			text = session.passport_text(passport_mode==2) + "\nF2 "+("all assists" if passport_mode==1 else "return to yard HUD")
