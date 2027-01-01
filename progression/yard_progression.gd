@@ -11,6 +11,8 @@ const ScrapService = preload("res://progression/scrap_service.gd")
 const SCRAP_SERVICE_BONUS := 20
 const ReclaimerService = preload("res://progression/reclaimer_service.gd")
 const RECLAIMER_SERVICE_BONUS := 15
+const CollectorService = preload("res://progression/collector_service.gd")
+const COLLECTOR_SERVICE_BONUS := 20
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
 const VERSATILITY_BONUS := 15
@@ -39,6 +41,8 @@ var _scrap_service := ScrapService.new()
 var _service_held := false
 var _reclaimer := ReclaimerService.new()
 var _reclaimer_held := false
+var _collector := CollectorService.new()
+var _collector_held := false
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
 	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started") or not robot.has_signal("part_fitted") or not robot.has_signal("part_detached"):
@@ -111,9 +115,11 @@ func _on_recovery() -> void:
 	_settle(frame)
 	_settle_service(frame)
 	_settle_reclaimer(frame)
+	_settle_collector(frame)
 	_veto_frame = frame
 	_scrap_service.reset()
 	_reclaimer.reset()
+	_collector.reset()
 	_clear_attempt("Recovery: accepted finish retained; U retry bank" if not _bank_retry.is_empty() else "Recovery: unbanked run forfeited; climb again")
 
 func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
@@ -166,10 +172,13 @@ func _on_motion(snapshot: Dictionary) -> void:
 	_settle(frame)
 	_settle_service(frame)
 	_settle_reclaimer(frame)
+	_settle_collector(frame)
 	if save_ok and not data.completed.is_empty() and Store.SCRAP_SERVICE_ID not in data.unlocks and not _service_held and frame != _veto_frame and _valid(snapshot):
 		_scrap_service.observe(_yard, _robot, snapshot, frame)
 	if save_ok and Store.SCRAP_SERVICE_ID in data.unlocks and Store.RECLAIMER_SERVICE_ID not in data.unlocks and not _reclaimer_held and frame != _veto_frame and _valid(snapshot):
 		_reclaimer.observe(_yard, _robot, snapshot, frame)
+	if save_ok and Store.RECLAIMER_SERVICE_ID in data.unlocks and Store.COLLECTOR_SERVICE_ID not in data.unlocks and not _collector_held and frame != _veto_frame and _valid(snapshot):
+		_collector.observe(_yard, _robot, snapshot, frame)
 	if _run.is_empty() or not _pending.is_empty() or not _valid(snapshot):
 		return
 	if _profile() != _run.profile:
@@ -201,6 +210,7 @@ func _physics_process(_delta: float) -> void:
 		_settle(frame)
 		_settle_service(frame)
 		_settle_reclaimer(frame)
+		_settle_collector(frame)
 
 func _settle_service(frame: int) -> void:
 	if _scrap_service.finish_frame < 0 or frame <= _scrap_service.finish_frame:
@@ -274,6 +284,42 @@ func _reclaimer_text() -> String:
 	if Store.SCRAP_SERVICE_ID not in data.unlocks:
 		return "Reclaimer service: certify Scrap Transfer first"
 	return "Reclaimer (+%d): %s" % [RECLAIMER_SERVICE_BONUS, _reclaimer.description()]
+
+## Separate post-Reclaimer route passport; credit only durable physical completion.
+func _settle_collector(frame: int) -> void:
+	if _collector.finish_frame < 0 or frame <= _collector.finish_frame:
+		return
+	if _collector.finish_frame != _veto_frame:
+		_collector_held = true
+	_collector.reset()
+	if _collector_held:
+		_retry_collector()
+
+func _retry_collector() -> bool:
+	if not _collector_held or not _bank_retry.is_empty() or not save_ok or Store.RECLAIMER_SERVICE_ID not in data.unlocks or Store.COLLECTOR_SERVICE_ID in data.unlocks:
+		return false
+	var candidate: Dictionary = data.duplicate(true)
+	candidate.balance = mini(Store.MAX_POINTS, candidate.balance + COLLECTOR_SERVICE_BONUS)
+	candidate.unlocks.append(Store.COLLECTOR_SERVICE_ID)
+	var error := Store.write(save_path, candidate)
+	if error != OK:
+		save_notice = "Collector route held; U retries when save is writable."
+		changed.emit()
+		return false
+	data = candidate
+	_collector_held = false
+	save_notice = ""
+	changed.emit()
+	return true
+
+func _collector_text() -> String:
+	if Store.COLLECTOR_SERVICE_ID in data.unlocks:
+		return "Collector route: certified (+%d once)" % COLLECTOR_SERVICE_BONUS
+	if _collector_held:
+		return "Collector route accepted; U retry bank"
+	if Store.RECLAIMER_SERVICE_ID not in data.unlocks:
+		return "Collector route: certify Reclaimer first"
+	return "Collector (+%d): %s" % [COLLECTOR_SERVICE_BONUS, _collector.description()]
 
 ## The same route must be physically completed with both bare and fitted
 ## equipment. Assistance variants and serviced/unserviced skids are not
@@ -349,6 +395,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif _reclaimer_held:
 			_retry_reclaimer()
+			get_viewport().set_input_as_handled()
+		elif _collector_held:
+			_retry_collector()
 			get_viewport().set_input_as_handled()
 
 ## For the world lane: only register purchase once real lift is provisioned.
@@ -432,6 +481,6 @@ func display_text() -> String:
 	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
 	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
 		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
-	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), _reclaimer_text(), progress,
+	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), _reclaimer_text(), ("\n" + _collector_text() + progress),
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]
