@@ -873,9 +873,24 @@ func _build_roller_bridge() -> void:
 	_deck("roller_bridge_approach",Vector3(-37,-.65,-46.5),Vector3(-37,-.65,-38.0),6.0,"deck")
 	_deck("roller_bridge_receive",Vector3(-37,-.65,-35.2),Vector3(-37,-.65,-25.6),6.0,"grate")
 	_deck("roller_bridge_exit",Vector3(-37,-.65,-26),Vector3(-26.6,-.65,-26),5.0,"rust")
-	_deck("roller_bridge_catch",Vector3(-37,-2.1,-40),Vector3(-37,-2.1,-33),8.8,"iron",false)
-	_deck("roller_bridge_escape",Vector3(-41,-2.1,-33),Vector3(-41,-.65,-26),3.0,"deck",false)
-	_deck("roller_bridge_escape_join",Vector3(-41,-.65,-26),Vector3(-39,-.65,-26),3.5,"deck",false)
+	_deck("roller_bridge_catch",Vector3(-41,-3.8,-40),Vector3(-41,-3.8,-33),19.0,"iron",false)
+	# A lower turning pocket and broad, independent grade get the wheel
+	# back to the receiving deck without a reset. Keep the return outside
+	# the upper deck footprint until its elevation matches.
+	_deck("roller_bridge_escape",Vector3(-45.5,-3.83,-33),Vector3(-45.5,-.65,-16),8.0,"deck",false)
+	_deck("roller_bridge_upper_turn",Vector3(-45.5,-.65,-16),Vector3(-45.5,-.65,-10),8.4,"deck",false)
+	_deck("roller_bridge_escape_join",Vector3(-45.5,-.65,-12),Vector3(-37,-.65,-12),6.0,"deck",false)
+	_deck("roller_bridge_east_turn",Vector3(-37,-.65,-13.8),Vector3(-37,-.65,-8.5),8.3,"deck",false)
+	_deck("roller_bridge_escape_return",Vector3(-37,-.65,-12),Vector3(-37,-.65,-26),5.5,"deck",false)
+	for section in ["roller_bridge_escape","roller_bridge_escape_join","roller_bridge_escape_return"]:
+		var sign = preload("res://world/yard_wayfinding.gd").new()
+		sign.name = section + "_arrow"
+		add_child(sign)
+		sign.configure(section,section,surfaces[section],.45,0.,true,"H OVERDRIVE / CLIMB" if section == "roller_bridge_escape" else "GALLERY / HOME",Color("#b5e0b3"))
+	# Physical rails run along only the outward edges of the escape.
+	# The low catch entry and upper turn exit are intentionally open.
+	_solid("roller_escape_outer_rail",Transform3D(surfaces["roller_bridge_escape"].body.basis, Vector3(-49.62,-1.81,-24.5)),Vector3(.24,.82,17.0),"rust")
+	_solid("roller_escape_upper_bumper",Transform3D(Basis.IDENTITY,Vector3(-45.5,-.23,-9.9)),Vector3(8.4,.84,.23),"iron")
 	var bridge := preload("res://machinery/roller_bridge.gd").new()
 	bridge.name="RollerBridge"
 	bridge.position=Vector3(-37,-.65,-36.6)
