@@ -18,6 +18,9 @@ const SERVICE_COMPLETE := 1.0
 const BREAK_APPROACH_SPEED := 4.0
 const BREAK_SPEED_LOSS := 2.5
 const IMPACT_WEAR := 0.33
+# The eastern Collector road reaches X=91.35 including its half-width.
+# Keep the existing west/fall/Z guards; allow the authored east road and margin.
+const RECOVERY_EAST_X := 96.0
 # Extend away from the chassis to preserve the original socket clearance.
 const SERVICED_SKID_OFFSET := Vector3(0, 0, 0.05)
 var robot: Node3D
@@ -475,7 +478,7 @@ func _physics_process(_delta: float) -> void:
 		if _part(id).state in ["stored","carried","mounted"]:
 			continue
 		var item: RigidBody3D = bodies[id]
-		if _part(id).state == "recovery_pending" or item.global_position.y < -12.0 or absf(item.global_position.x) > 80.0 or absf(item.global_position.z) > 200.0:
+		if _part(id).state == "recovery_pending" or item.global_position.y < -12.0 or item.global_position.x < -80.0 or item.global_position.x > RECOVERY_EAST_X or absf(item.global_position.z) > 200.0:
 			var pose := Transform3D(Basis.IDENTITY,Store.tray_slot(id))
 			if _clear(id,pose):
 				if _transfer(id,"tray",pose):
