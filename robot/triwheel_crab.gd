@@ -34,6 +34,10 @@ const HOP_STANCE_LIMIT := 160.0
 # Opt-in game handling: curved travel using the native motor pair plus spin.
 # Off preserves exclusive existing radial pair / spin commands.
 @export var curve_drive := false
+# Fictional travel gearing: wide stance favors speed, narrow stance precision.
+# This scales only the optional game drive command, never the physical motor limits.
+@export var stance_gearing := false
+var gear_scale := 1.0
 const HEADING_P := 3.0
 const HEADING_D := 0.8
 const HEADING_MAX_RATE := 3.0
@@ -357,6 +361,13 @@ func set_drive_command(planar: Vector3, yaw: float, brake := true) -> void:
 	brake_zero = brake
 
 func _drive_rates(planar: Vector3, yaw: float) -> Vector3:
+	gear_scale = 1.0
+	if stance_gearing and variable_stance and planar.length_squared() >= 0.0001 and (is_zero_approx(yaw) or curve_drive):
+		# Follow the actual moving body pose, rather than snapping to the selected preset.
+		var mean := (_stance_angle(0) + _stance_angle(1) + _stance_angle(2)) / 3.0
+		var fraction := clampf((mean - STANCE_WIDE) / (STANCE_NARROW - STANCE_WIDE),0.0,1.0)
+		gear_scale = lerpf(1.35,0.45,smoothstep(0.0,1.0,fraction))
+		planar *= gear_scale
 	heading_trim = 0.0
 	curve_active = false
 	if not is_zero_approx(yaw):
@@ -387,6 +398,7 @@ func _drive_rates(planar: Vector3, yaw: float) -> Vector3:
 	return base / maxf(1.0, maxf(absf(base.x), maxf(absf(base.y), absf(base.z))) / MAX_RATE)
 
 func set_motor_rates(rates: Vector3, brake := true) -> void:
+	gear_scale = 1.0
 	manual = true
 	drive_active = false
 	heading_locked = false
@@ -404,11 +416,13 @@ func _physics_process(dt: float) -> void:
 		var yaw := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		requested = _drive_rates(planar, yaw * 2.0)
 		if Input.is_physical_key_pressed(KEY_1):
+			gear_scale = 1.0
 			heading_locked = false
 			heading_trim = 0.0
 			curve_active = false
 			requested = Vector3.ONE * 9.0
 		if Input.is_physical_key_pressed(KEY_2):
+			gear_scale = 1.0
 			heading_locked = false
 			heading_trim = 0.0
 			curve_active = false
@@ -452,7 +466,7 @@ func get_motion_snapshot() -> Dictionary:
 		footprint[i] = _footprint(i)
 	return {"hop_status": hop_status(), "hop_count": hop_count, "hop_pulse_remaining": hop_pulse_remaining, "stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
 		"position": core.global_position, "velocity": core.linear_velocity,
-		"curve_active": curve_active, "heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
+		"gear_scale": gear_scale, "curve_active": curve_active, "heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
 		"support_contacts": support_contacts, "side_contacts": support_side_contacts,
 		"support_points": support_points, "support_projection": support_projection,
 		"support_margin": support_margin, "support_margin_valid": support_margin_valid,
