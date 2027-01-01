@@ -171,17 +171,18 @@ func _apply_record(id: String) -> void:
 		robot.fit_skid(item)
 		return
 	item.global_transform = Store.pose(rec)
-	item.visible = rec.state != "carried"
-	item.freeze = rec.state in ["carried","stored"]
-	item.collision_layer = 0 if rec.state == "carried" else 8
-	item.collision_mask = 0 if rec.state == "carried" else 1|2|4|8
+	var withheld: bool = rec.state in ["carried","recovery_pending"]
+	item.visible = not withheld
+	item.freeze = withheld or rec.state == "stored"
+	item.collision_layer = 0 if withheld else 8
+	item.collision_mask = 0 if withheld else 1|2|4|8
 	item.linear_velocity = Store.vector(rec.velocity)
 	item.angular_velocity = Store.vector(rec.spin)
 	item.sleeping = false
 
 # Same live physical gate used by collect; HUD samples this only on physics ticks.
 func _pickup_status(id: String) -> String:
-	if not enabled or not bodies.has(id) or _part(id).state in ["carried","mounted"] or not robot.is_active_player():
+	if not enabled or not bodies.has(id) or _part(id).state in ["carried","mounted","recovery_pending"] or not robot.is_active_player():
 		return "unavailable"
 	var item: RigidBody3D = bodies[id]
 	if robot.core.global_position.distance_to(item.global_position) > PICK_REACH:
@@ -469,10 +470,16 @@ func _physics_process(_delta: float) -> void:
 		if _part(id).state in ["stored","carried","mounted"]:
 			continue
 		var item: RigidBody3D = bodies[id]
-		if item.global_position.y < -12.0 or absf(item.global_position.x) > 80.0 or absf(item.global_position.z) > 200.0:
+		if _part(id).state == "recovery_pending" or item.global_position.y < -12.0 or absf(item.global_position.x) > 80.0 or absf(item.global_position.z) > 200.0:
 			var pose := Transform3D(Basis.IDENTITY,Store.tray_slot(id))
-			if _clear(id,pose) and _transfer(id,"tray",pose):
-				notice = "Offworld part returned to its marked recovery tray."
+			if _clear(id,pose):
+				if _transfer(id,"tray",pose):
+					notice = "Offworld part returned to its marked recovery tray."
+			elif _part(id).state != "recovery_pending" and _transfer(id,"recovery_pending",pose):
+				# Persist the same finite identity before withdrawing an already
+				# out-of-bounds body from physics. It is neither collectible nor
+				# colliding until its own marked tray has actual clearance.
+				notice = "Offworld part queued: clear its marked recovery tray."
 	_exchange_cue = "" if carried_id().is_empty() else str(_exchange_probe().status)
 	_checkpoint_ticks += 1
 	if _checkpoint_ticks >= 60:
@@ -502,6 +509,8 @@ func display_text() -> String:
 		var detail := ""
 		if rec.state == "mounted":
 			detail = "K detach at rest · Hard strikes can shed"
+		elif rec.state == "recovery_pending":
+			detail = "Clear marked recovery tray: " + _target_cue(Store.tray_slot(id))
 		elif rec.state == "carried":
 			detail = "H release · J bay: " + _target_cue(Store.workshop_slot(id))
 			if id == Store.SKID_ID:

@@ -45,7 +45,7 @@ static func _finite_array(value: Variant, count: int, limit: float) -> bool:
 static func normalize(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY or raw.size() != 8:
 		return {}
-	if typeof(raw.get("version")) not in [TYPE_INT, TYPE_FLOAT] or raw.version != ITEM_VERSION or raw.get("id") not in IDS or raw.get("state") not in ["loose", "carried", "tray", "stored", "mounted"]:
+	if typeof(raw.get("version")) not in [TYPE_INT, TYPE_FLOAT] or raw.version != ITEM_VERSION or raw.get("id") not in IDS or raw.get("state") not in ["loose", "carried", "tray", "stored", "mounted", "recovery_pending"]:
 		return {}
 	if typeof(raw.get("condition")) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(raw.condition)) or raw.condition < 0.0 or raw.condition > 1.0:
 		return {}
@@ -58,6 +58,8 @@ static func normalize(raw: Variant) -> Dictionary:
 	if raw.state == "stored" and (pose.origin.distance_to(workshop_slot(raw.id)) > 0.001 or absf(q.dot(Quaternion.IDENTITY)) < 0.999 or vector(raw.velocity).length() > 0.001 or vector(raw.spin).length() > 0.001):
 		return {}
 	if raw.state == "mounted" and (raw.id != SKID_ID or pose.origin.distance_to(SKID_MOUNT_OFFSET) > 0.001 or absf(q.dot(Quaternion.IDENTITY)) < 0.999 or vector(raw.velocity).length() > 0.001 or vector(raw.spin).length() > 0.001):
+		return {}
+	if raw.state == "recovery_pending" and (pose.origin.distance_to(tray_slot(raw.id)) > 0.001 or absf(q.dot(Quaternion.IDENTITY)) < 0.999 or vector(raw.velocity).length() > 0.001 or vector(raw.spin).length() > 0.001):
 		return {}
 	if raw.state == "carried" and (vector(raw.velocity).length() > 0.001 or vector(raw.spin).length() > 0.001):
 		return {}
@@ -81,7 +83,7 @@ static func normalize_roster(raw: Variant) -> Dictionary:
 
 static func migrate_v1(raw: Variant) -> Dictionary:
 	var old := normalize(raw)
-	if old.is_empty() or old.id != ID or old.state in ["stored","mounted"]:
+	if old.is_empty() or old.id != ID or old.state in ["stored","mounted","recovery_pending"]:
 		return {}
 	var roster := fresh()
 	roster.parts[0] = old
