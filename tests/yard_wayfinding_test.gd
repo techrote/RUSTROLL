@@ -16,7 +16,7 @@ func _run() -> void:
 	for i in 5:
 		await physics_frame
 	var signs := yard.get_node("YardWayfinding")
-	_check(signs.get_child_count()==17,"seventeen explicit decision-point stencils")
+	_check(signs.get_child_count()==18,"eighteen explicit decision-point stencils")
 	var ids := {}
 	for sign in signs.get_children():
 		var data: Dictionary = yard.surfaces[sign.deck_id]

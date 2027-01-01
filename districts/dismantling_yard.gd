@@ -265,7 +265,12 @@ func _build() -> void:
 	_deck("catch_connect", Vector3(8.5, 0, 8), Vector3(4.0, 0, 8), 4.0, "deck")
 	# Low actual curbs on catch shelf, not an invisible barrier or deletion volume.
 	_solid("catch_west_wall", Transform3D(Basis.IDENTITY, Vector3(-12, -1.45, -66.5)), Vector3(0.3, 0.9, 97), "rust")
-	_solid("catch_east_wall", Transform3D(Basis.IDENTITY, Vector3(12, -1.45, -64)), Vector3(0.3, 0.9, 102), "rust")
+	# Green recovery mouth at the low south end. Retain both old curb spans
+	# exactly outside this one connected, physical escape lane.
+	_solid("catch_east_wall", Transform3D(Basis.IDENTITY, Vector3(12, -1.45, -109.35)), Vector3(0.3, 0.9, 11.3), "rust")
+	_solid("catch_east_wall_north", Transform3D(Basis.IDENTITY, Vector3(12, -1.45, -54.35)), Vector3(0.3, 0.9, 82.7), "rust")
+	_deck("catch_east_escape", Vector3(11.8,-1.9,-100), Vector3(20.0,.35,-87.36), 4.0,"grate")
+	_deck("catch_east_escape_merge", Vector3(20.0,.35,-87.36), Vector3(22.15,.35,-84.05), 4.0,"deck",false)
 	_marker("yard_entry", "entry", Vector3(0, 1.0, -2), Vector3(6, 2.4, 1.5))
 	_marker("yard_rest_a", "station", Vector3(0, 2.15, -19), Vector3(5.0, 2.4, 3))
 	_marker("yard_summit", "summit", Vector3(0, 4.15, -53), Vector3(17, 2.4, 2.0))
@@ -1073,6 +1078,7 @@ func _build_route_wayfinding() -> void:
 		["EastDescent","east_chute_a",.28,0.,true,"EAST CHUTE / FAST",copper],
 		["WestReturn","gallery_finish_link",.58,0.,true,"FREE RETURN / GALLERY",green],
 		["EastReturn","crane_finish_link",.58,0.,true,"CRANE RETURN",green],
+		["CatchEastEscape","catch_east_escape",.40,0.,true,"RECOVERY / CRANE",green],
 		["GalleryHome","gallery_north_ramp",.28,0.,true,"GALLERY / HOME",green],
 		["CraneHome","crane_rack_fall",.32,0.,true,"CRANE / HOME",green],
 		["ShutterChoice","shutter_approach",.48,0.,true,"SERVICE ALLEY",amber],
