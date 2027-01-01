@@ -282,6 +282,7 @@ func _build() -> void:
 	_build_sorting_turntable()
 	_build_weighbridge()
 	_build_inspection_bypass()
+	_build_countergrade_traverse()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -572,3 +573,34 @@ func _build_inspection_bypass() -> void:
 		add_child(lamp)
 	_drum(Vector3(52,0,19),1.1,3.5)
 	_drum(Vector3(52,0,14),1.0,2.7)
+
+# Upper service traverse: an optional raised climb and gravity return around
+# the spillrail terrace curb. Both connections are native terrain, no scores.
+func _build_countergrade_traverse() -> void:
+	_deck("countergrade_approach",Vector3(48,0,27),Vector3(64,1.8,27),6.2,"rust")
+	_deck("countergrade_crest",Vector3(64,1.8,27),Vector3(72,1.8,27),9.4,"deck")
+	_deck("countergrade_descent",Vector3(70,1.8,24),Vector3(70,0,9),6.4,"grate")
+	_deck("countergrade_landing",Vector3(70,0,10),Vector3(70,0,2.5),10.0,"deck")
+	_deck("countergrade_home_link",Vector3(70,0,7),Vector3(63.5,0,7),8.8,"rust")
+	# Striped native grade and crest make both changes of plane readable.
+	for x in [52.0,56.0,60.0]:
+		_box(self,Vector3(x,(x-48)*1.8/16.0+.035,27),Vector3(.20,.025,3.4),"amber")
+	for z in [21.0,17.0,13.5]:
+		var h: float = (z-9.0)*1.8/15.0
+		_box(self,Vector3(70,h+.036,z),Vector3(3.8,.025,.17),"green")
+		# Full-height framing is placed outside the usable deck envelope.
+		for x in [66.45,73.55]:
+			_box(self,Vector3(x,h+1.0,z),Vector3(.40,5.0,.48),"iron")
+			_box(self,Vector3(x,h-.64,z),Vector3(.65,1.6,.70),"rust")
+		_box(self,Vector3(70,h+3.55,z),Vector3(7.5,.45,.60),"rust")
+		var lamp := OmniLight3D.new()
+		lamp.light_color=Color("#c3dba0")
+		lamp.light_energy=1.15
+		lamp.omni_range=8.0
+		lamp.position=Vector3(70,h+3.25,z)
+		add_child(lamp)
+	# Physical outside curbs, absent across the two turning mouths.
+	_solid("countergrade_crest_guard",Transform3D(Basis.IDENTITY,Vector3(68,2.06,31.35)),Vector3(7.8,.52,.34),"rust")
+	_solid("countergrade_landing_guard",Transform3D(Basis.IDENTITY,Vector3(74.85,.25,7)),Vector3(.32,.5,3.6),"rust")
+	_drum(Vector3(75,0,19),1.05,3.4)
+
