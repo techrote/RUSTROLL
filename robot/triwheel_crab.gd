@@ -18,6 +18,9 @@ const STANCE_GAIN := 220.0
 const STANCE_DAMP := 26.0
 const STANCE_I_GAIN := 100.0
 const STANCE_TORQUE_LIMIT := 65.0
+# Ignore side-wall/ceiling contacts when counting load-bearing game support.
+const SUPPORT_MIN_UP := 0.5
+const HOP_MIN_MARGIN := 0.04
 const HOP_PULSE_SECONDS := 0.55
 const HOP_STANCE_RATE := 18.0
 const HOP_STANCE_GAIN := 500.0
@@ -41,6 +44,12 @@ var hop_charging := false
 var hop_previous_stance := 0.0
 var hop_pulse_remaining := 0.0
 var hop_count := 0
+var support_contacts := Vector3i.ZERO
+var support_side_contacts := Vector3i.ZERO
+var support_points := PackedVector3Array()
+var support_projection := Vector3.ZERO
+var support_margin := 0.0
+var support_margin_valid := false
 var stance_target := (CANT - STANCE_WIDE) / (STANCE_NARROW - STANCE_WIDE)
 var stance_control := stance_target
 var stance_torques := Vector3.ZERO
@@ -183,10 +192,9 @@ func set_stance(value: float) -> void:
 func _hop_supported() -> bool:
 	if not variable_stance or wheels.size() != 3 or core.global_basis.y.dot(Vector3.UP) < 0.95 or core.linear_velocity.length() > 0.8:
 		return false
-	for wheel in wheels:
-		if wheel.get_contact_count() <= 0:
-			return false
-	return true
+	# The current physical support snapshot is stricter than contact count:
+	# a wall can touch a disc without supporting a load beneath it.
+	return support_margin_valid and support_margin >= HOP_MIN_MARGIN
 
 func can_release_hop() -> bool:
 	if not hop_charging or not _hop_supported() or stance_control > 0.025:
@@ -229,6 +237,56 @@ func hop_status() -> String:
 	if hop_charging:
 		return "COMPRESSED" if can_release_hop() else "CHARGING"
 	return "READY" if _hop_supported() else "NEEDS SUPPORT / STOP"
+
+# Smallest signed horizontal edge clearance of the projected centre of mass
+# inside the triangle of supporting wheel contacts. This is a static game feedback
+# proxy, not a dynamic slip, pressure or tipping prediction.
+func _sample_support() -> void:
+	support_contacts = Vector3i.ZERO
+	support_side_contacts = Vector3i.ZERO
+	support_points = PackedVector3Array()
+	support_margin = 0.0
+	support_margin_valid = false
+	var total_mass := core.mass
+	var total_position := (core.global_transform * core.center_of_mass) * core.mass
+	for leg in legs:
+		total_mass += leg.mass
+		total_position += leg.global_position * leg.mass
+	for i in 3:
+		var wheel := wheels[i]
+		total_mass += wheel.mass
+		total_position += wheel.global_position * wheel.mass
+		var point := Vector3.ZERO
+		var state := PhysicsServer3D.body_get_direct_state(wheel.get_rid())
+		if state != null:
+			for contact in state.get_contact_count():
+				# Rapier reports world-space normals and contact positions.
+				if state.get_contact_local_normal(contact).dot(Vector3.UP) >= SUPPORT_MIN_UP:
+					point += state.get_contact_collider_position(contact)
+					support_contacts[i] += 1
+				else:
+					support_side_contacts[i] += 1
+		if support_contacts[i] > 0:
+			support_points.append(point / float(support_contacts[i]))
+	support_projection = total_position / total_mass
+	if support_points.size() != 3:
+		return
+	var a := Vector2(support_points[0].x, support_points[0].z)
+	var b := Vector2(support_points[1].x, support_points[1].z)
+	var c := Vector2(support_points[2].x, support_points[2].z)
+	var winding := (b - a).cross(c - a)
+	if absf(winding) < 0.0001:
+		return
+	var q := Vector2(support_projection.x, support_projection.z)
+	var corners := [a, b, c]
+	support_margin = INF
+	for i in 3:
+		var edge: Vector2 = corners[(i + 1) % 3] - corners[i]
+		if edge.length_squared() < 0.0001:
+			support_margin = 0.0
+			return
+		support_margin = minf(support_margin, signf(winding) * edge.cross(q - corners[i]) / edge.length())
+	support_margin_valid = is_finite(support_margin)
 
 func _stance_angle(i: int) -> float:
 	var offset := core.global_basis.inverse() * (wheels[i].global_position - core.global_position)
@@ -327,6 +385,7 @@ func set_motor_rates(rates: Vector3, brake := true) -> void:
 func _physics_process(dt: float) -> void:
 	if not is_instance_valid(core):
 		return
+	_sample_support()
 	if not manual:
 		var planar := Vector3(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), 0, float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))).limit_length() * 3.5
 		var yaw := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
@@ -379,5 +438,8 @@ func get_motion_snapshot() -> Dictionary:
 	return {"hop_status": hop_status(), "hop_count": hop_count, "hop_pulse_remaining": hop_pulse_remaining, "stance_target": stance_target, "stance_control": stance_control, "stance_angles": actual_stance, "footprint": footprint, "stance_torques": stance_torques,
 		"position": core.global_position, "velocity": core.linear_velocity,
 		"heading_locked": heading_locked, "heading_target": heading_target, "heading_trim": heading_trim, "yaw": core.global_basis.get_euler().y, "upright": core.global_basis.y.dot(Vector3.UP),
+		"support_contacts": support_contacts, "side_contacts": support_side_contacts,
+		"support_points": support_points, "support_projection": support_projection,
+		"support_margin": support_margin, "support_margin_valid": support_margin_valid,
 		"wheel_contacts": contacts, "rates": last_rates, "torques": last_torques,
 		"requested": requested, "brake_zero": brake_zero}

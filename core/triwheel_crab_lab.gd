@@ -5,6 +5,9 @@ const Backend = preload("res://core/backend_probe.gd")
 var robot: Node3D
 var camera: Camera3D
 var telemetry: Label
+var support_overlay: MeshInstance3D
+var support_mesh: ImmediateMesh
+var support_overlay_enabled := false
 func _ready() -> void:
 	var backend := Backend.inspect()
 	print("RUSTROLL_BACKEND ", JSON.stringify(backend))
@@ -41,6 +44,14 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.current = true
+	support_overlay = MeshInstance3D.new()
+	support_mesh = ImmediateMesh.new()
+	support_overlay.mesh = support_mesh
+	var support_mat := StandardMaterial3D.new()
+	support_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	support_mat.vertex_color_use_as_albedo = true
+	support_overlay.material_override = support_mat
+	add_child(support_overlay)
 	camera.fov = 58
 	_camera_follow(1.0)
 func _spawn_crab(articulated: bool) -> void:
@@ -87,13 +98,46 @@ func _camera_follow(delta: float) -> void:
 	var focus: Vector3 = robot.core.global_position
 	camera.global_position = camera.global_position.lerp(focus + Vector3(5, 5.8, 7), 1.0 - exp(-8.0 * delta))
 	camera.look_at(focus + Vector3.UP * 0.15)
+func _support_line(a: Vector3, b: Vector3, color: Color) -> void:
+	support_mesh.surface_set_color(color)
+	support_mesh.surface_add_vertex(to_local(a))
+	support_mesh.surface_set_color(color)
+	support_mesh.surface_add_vertex(to_local(b))
+
+func _draw_support(s: Dictionary) -> void:
+	support_mesh.clear_surfaces()
+	if not support_overlay_enabled or s.support_points.is_empty():
+		return
+	var color := Color(0.35, 0.95, 0.44) if s.support_margin_valid and s.support_margin >= Crab.HOP_MIN_MARGIN else Color(1.0, 0.49, 0.17)
+	var points: PackedVector3Array = s.support_points
+	var lift := Vector3.UP * 0.045
+	support_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var height_sum := 0.0
+	for point in points:
+		var p := point + lift
+		_support_line(p - Vector3.RIGHT * 0.1, p + Vector3.RIGHT * 0.1, color)
+		_support_line(p - Vector3.BACK * 0.1, p + Vector3.BACK * 0.1, color)
+		height_sum += point.y
+	if s.support_margin_valid:
+		for i in 3:
+			_support_line(points[i] + lift, points[(i + 1) % 3] + lift, color)
+		var centre: Vector3 = s.support_projection
+		var projected := Vector3(centre.x, height_sum / 3.0 + lift.y, centre.z)
+		_support_line(centre, projected, color)
+		_support_line(projected - Vector3.RIGHT * 0.15, projected + Vector3.RIGHT * 0.15, color)
+		_support_line(projected - Vector3.BACK * 0.15, projected + Vector3.BACK * 0.15, color)
+	support_mesh.surface_end()
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(robot): return
 	_camera_follow(delta)
 	var s: Dictionary = robot.get_motion_snapshot()
 	var c: Array = s.wheel_contacts
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nS: low clearance gate; lower with Z. Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nDemand %s rad/s   actual %s rad/s" % [
-		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	_draw_support(s)
+	var support: Vector3i = s.support_contacts
+	var margin := ("%.2f m" % s.support_margin) if s.support_margin_valid else "not triangulated"
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nS: low clearance gate; lower with Z. Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
+		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
 		if event.pressed:
@@ -108,6 +152,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			robot.low_scrub = not robot.low_scrub
 		elif event.physical_keycode == KEY_H and is_instance_valid(robot):
 			robot.heading_assist = not robot.heading_assist
+		elif event.physical_keycode == KEY_G:
+			support_overlay_enabled = not support_overlay_enabled
 		elif event.physical_keycode == KEY_V and is_instance_valid(robot):
 			_spawn_crab(not robot.variable_stance)
 
