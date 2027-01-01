@@ -294,6 +294,7 @@ func _build() -> void:
 	_build_reclaimer_roller()
 	_build_banked_link()
 	_build_service_shutter_alley()
+	_build_bellows_return()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -768,3 +769,63 @@ func _build_service_shutter_alley() -> void:
 	outlet.light_energy=1.1
 	outlet.omni_range=11.
 	add_child(outlet)
+
+
+# Bellows Return: a compact choice from the shutter outer terrace back to the
+# original west gallery home. Alternating real grades negotiate an old
+# accordion duct, rather than gate/score triggers or driven chassis motion.
+func _build_bellows_return() -> void:
+	_deck("bellows_apron",Vector3(-18,0,23.5),Vector3(-18,0,21.5),7.4,"deck")
+	_deck("bellows_climb",Vector3(-18,0,21.5),Vector3(-18,.72,17.2),7.4,"rust")
+	_deck("bellows_crown",Vector3(-18,.72,17.2),Vector3(-18,.72,15.6),7.4,"grate")
+	_deck("bellows_dip",Vector3(-18,.72,15.6),Vector3(-18,-.42,10.7),7.4,"rust")
+	_deck("bellows_escape",Vector3(-18,-.42,10.7),Vector3(-18,0,8.5),7.4,"grate")
+	# Lower catch for a missed edge; its return ramp joins the west end of the
+	# old home platform, without crossing the new driving line.
+	_deck("bellows_catch",Vector3(-18,-1.65,22.5),Vector3(-18,-1.65,10.0),16.8,"iron",false)
+	_deck("bellows_catch_turn",Vector3(-25.1,-1.65,22.5),Vector3(-25.1,-1.65,17.0),5.0,"deck",false)
+	_deck("bellows_catch_rise",Vector3(-25.1,-1.65,17.0),Vector3(-25.1,0,7.0),5.1,"rust",false)
+	# Distinguish climbing/crown sections from the green downslope outlet.
+	# Braced accordion frames shelter the actual road but never obscure its
+	# support edges with decorative collision.
+	for section in ["bellows_climb","bellows_crown","bellows_dip","bellows_escape"]:
+		var data:Dictionary=surfaces[section]
+		var body:StaticBody3D=data.body
+		var length:float=data.a.distance_to(data.b)
+		var hue:String="amber" if section in ["bellows_climb","bellows_crown"] else "green"
+		for side in [-1.0,1.0]:
+			_box(body,Vector3(side*2.74,.237,0),Vector3(.16,.035,length),"amber" if hue=="amber" else "green")
+			_box(body,Vector3(side*3.68,-.42,0),Vector3(.30,.90,length),"iron")
+		_box(body,Vector3(0,.24,0),Vector3(2.45,.035,.25),hue)
+	for z in [20.4,16.4,12.3,9.3]:
+		var height:float=3.9 if z<15 else 4.65
+		for side in [-1.0,1.0]:
+			var x:float=-18+side*4.06
+			_box(self,Vector3(x,(height-1.65)*.5,z),Vector3(.34,height+1.65,.58),"rust")
+			_box(self,Vector3(x,height-.22,z),Vector3(.55,.46,.66),"iron")
+		_box(self,Vector3(-18,height,z),Vector3(8.6,.45,.58),"iron")
+		_box(self,Vector3(-18,height-.28,z),Vector3(2.8,.14,.36),"amber" if z>15 else "green")
+		var lamp:=OmniLight3D.new()
+		lamp.position=Vector3(-18,height-.50,z)
+		lamp.light_color=Color("#e4b47d") if z>15 else Color("#b0d4a7")
+		lamp.light_energy=1.15
+		lamp.omni_range=7.5
+		add_child(lamp)
+
+	# World-space direction boards on the actual mouths. They do not act as
+	# marker triggers and are visible from the normal follow-camera approach.
+	for board in [
+		["BellowsEntryBoard","BELLOWS RETURN",Vector3(-18,4.68,20.4),Color("#f1d39b")],
+		["BellowsExitBoard","WEST GALLERY",Vector3(-18,3.94,9.3),Color("#c2e2b6")],
+	]:
+		var label:=Label3D.new()
+		label.name=board[0]
+		label.text=board[1]
+		label.position=board[2]
+		label.modulate=board[3]
+		label.outline_modulate=Color("#1e2221")
+		label.font_size=48
+		label.outline_size=8
+		label.pixel_size=.008
+		label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+		add_child(label)
