@@ -8,6 +8,8 @@ var telemetry: Label
 var support_overlay: MeshInstance3D
 var support_mesh: ImmediateMesh
 var support_overlay_enabled := false
+var narrow_course := false
+var course_nodes: Array[Node3D] = []
 func _ready() -> void:
 	var backend := Backend.inspect()
 	print("RUSTROLL_BACKEND ", JSON.stringify(backend))
@@ -34,8 +36,7 @@ func _ready() -> void:
 	light.shadow_enabled = true
 	add_child(light)
 	_block(Vector3(0, -0.25, 0), Vector3(32, 0.5, 32))
-	Course.build(self, true, true)
-	Course.build_clearance(self, true)
+	_set_course_mode(false)
 	# Non-colliding reference marks make translation and yaw apparent.
 	for i in range(-14, 15, 2):
 		_mark(Vector3(i, 0.003, 0), Vector3(0.025, 0.005, 30))
@@ -54,6 +55,18 @@ func _ready() -> void:
 	add_child(support_overlay)
 	camera.fov = 58
 	_camera_follow(1.0)
+func _set_course_mode(narrow: bool) -> void:
+	for track in course_nodes:
+		remove_child(track)
+		track.queue_free()
+	course_nodes.clear()
+	narrow_course = narrow
+	if narrow_course:
+		course_nodes.append(Course.build_narrow_passage(self))
+	else:
+		course_nodes.append(Course.build(self, true, true))
+		course_nodes.append(Course.build_clearance(self, true))
+
 func _spawn_crab(articulated: bool) -> void:
 	var relieved := false
 	var assisted := false
@@ -136,8 +149,9 @@ func _process(delta: float) -> void:
 	_draw_support(s)
 	var support: Vector3i = s.support_contacts
 	var margin := ("%.2f m" % s.support_margin) if s.support_margin_valid else "not triangulated"
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nS: low clearance gate; lower with Z. Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\nH heading assist [%s] (articulated translation only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
 		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
+	telemetry.text += "\nN switches track (fresh spawn): %s" % ("NARROW SLOT" if narrow_course else "GRADE / LOW BEAM")
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
 		if event.pressed:
@@ -154,6 +168,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			robot.heading_assist = not robot.heading_assist
 		elif event.physical_keycode == KEY_G:
 			support_overlay_enabled = not support_overlay_enabled
+		elif event.physical_keycode == KEY_N and is_instance_valid(robot):
+			var articulated: bool = robot.variable_stance
+			_set_course_mode(not narrow_course)
+			_spawn_crab(articulated)
 		elif event.physical_keycode == KEY_V and is_instance_valid(robot):
 			_spawn_crab(not robot.variable_stance)
 

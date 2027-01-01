@@ -7,7 +7,7 @@ const WIDTH := 6.0
 const GRADE := deg_to_rad(8.0)
 const RISE := RUN * tan(GRADE)
 
-static func build(parent: Node3D, visuals := true, reversed := false) -> void:
+static func build(parent: Node3D, visuals := true, reversed := false) -> Node3D:
 	var course := Node3D.new()
 	parent.add_child(course)
 	course.rotate_y(PI if reversed else 0.0)
@@ -22,6 +22,8 @@ static func build(parent: Node3D, visuals := true, reversed := false) -> void:
 	var deck := BoxShape3D.new()
 	deck.size = Vector3(WIDTH, RISE, 3.6)
 	_block(course, "Landing", deck, Transform3D(Basis.IDENTITY, Vector3(0, RISE * 0.5, TOE_Z + RUN + 1.8)), visuals, Color(0.34, 0.29, 0.23))
+
+	return course
 
 static func _block(parent: Node3D, label: String, shape: BoxShape3D, pose: Transform3D, visuals: bool, color: Color) -> void:
 	var body := StaticBody3D.new()
@@ -63,3 +65,24 @@ static func build_clearance(parent: Node3D, visuals := true) -> Node3D:
 			Vector3(side * (CLEARANCE_WIDTH + CLEARANCE_BEAM) * 0.5, CLEARANCE_HEIGHT * 0.5, CLEARANCE_Z)), visuals, Color(0.31, 0.35, 0.32))
 	return portal
 
+
+# Open-roof service slot: the counterpart to the low overhead beam.
+# The same game-only geometry is used by the playable lab and the native test.
+const NARROW_WIDTH := 2.17
+const NARROW_LENGTH := 3.0
+const NARROW_HEIGHT := 1.45
+const NARROW_POST := 1.15
+const NARROW_DISTANCE := 2.5
+const NARROW_ANGLE := 0.0
+
+static func build_narrow_passage(parent: Node3D, visuals := true) -> Node3D:
+	var passage := Node3D.new()
+	passage.name = "NarrowServicePassage"
+	passage.rotate_y(NARROW_ANGLE)
+	parent.add_child(passage)
+	for side in [-1.0, 1.0]:
+		var post := BoxShape3D.new()
+		post.size = Vector3(NARROW_POST, NARROW_HEIGHT, NARROW_LENGTH)
+		_block(passage, "Left" if side < 0.0 else "Right", post, Transform3D(Basis.IDENTITY,
+			Vector3(side * (NARROW_WIDTH + NARROW_POST) * 0.5, NARROW_HEIGHT * 0.5, NARROW_DISTANCE)), visuals, Color(0.39, 0.33, 0.20))
+	return passage
