@@ -7,6 +7,8 @@ signal shortcut_unlocked(shortcut_id: String)
 const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
 const NavigationCue = preload("res://ui/navigation_cue.gd")
+const ScrapService = preload("res://progression/scrap_service.gd")
+const SCRAP_SERVICE_BONUS := 20
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
 const VERSATILITY_BONUS := 15
@@ -31,6 +33,8 @@ var _robot: Node3D
 var _bound := false
 var _veto_frame := -1
 var salvage: Node3D
+var _scrap_service := ScrapService.new()
+var _service_held := false
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
 	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started") or not robot.has_signal("part_fitted") or not robot.has_signal("part_detached"):
@@ -101,7 +105,9 @@ func _clear_attempt(message: String) -> void:
 func _on_recovery() -> void:
 	var frame := Engine.get_physics_frames()
 	_settle(frame)
+	_settle_service(frame)
 	_veto_frame = frame
+	_scrap_service.reset()
 	_clear_attempt("Recovery: accepted finish retained; U retry bank" if not _bank_retry.is_empty() else "Recovery: unbanked run forfeited; climb again")
 
 func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
@@ -150,7 +156,11 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 			return
 
 func _on_motion(snapshot: Dictionary) -> void:
-	_settle(Engine.get_physics_frames())
+	var frame := Engine.get_physics_frames()
+	_settle(frame)
+	_settle_service(frame)
+	if save_ok and not data.completed.is_empty() and Store.SCRAP_SERVICE_ID not in data.unlocks and not _service_held and frame != _veto_frame and _valid(snapshot):
+		_scrap_service.observe(_yard, _robot, snapshot, frame)
 	if _run.is_empty() or not _pending.is_empty() or not _valid(snapshot):
 		return
 	if _profile() != _run.profile:
@@ -178,7 +188,46 @@ func _on_motion(snapshot: Dictionary) -> void:
 
 func _physics_process(_delta: float) -> void:
 	if _bound:
-		_settle(Engine.get_physics_frames())
+		var frame := Engine.get_physics_frames()
+		_settle(frame)
+		_settle_service(frame)
+
+func _settle_service(frame: int) -> void:
+	if _scrap_service.finish_frame < 0 or frame <= _scrap_service.finish_frame:
+		return
+	if _scrap_service.finish_frame != _veto_frame:
+		_service_held = true
+	_scrap_service.reset()
+	if _service_held:
+		_retry_service()
+
+## Do not replay the physical task or alter other receipts after a failed save.
+## Construct from the current ledger (not a stale pre-reward snapshot).
+func _retry_service() -> bool:
+	if not _service_held or not _bank_retry.is_empty() or not save_ok or data.completed.is_empty() or Store.SCRAP_SERVICE_ID in data.unlocks:
+		return false
+	var candidate: Dictionary = data.duplicate(true)
+	candidate.balance = mini(Store.MAX_POINTS, candidate.balance + SCRAP_SERVICE_BONUS)
+	candidate.unlocks.append(Store.SCRAP_SERVICE_ID)
+	var error := Store.write(save_path, candidate)
+	if error != OK:
+		save_notice = "Scrap service held; U retries when save is writable."
+		changed.emit()
+		return false
+	data = candidate
+	_service_held = false
+	save_notice = ""
+	changed.emit()
+	return true
+
+func _service_text() -> String:
+	if Store.SCRAP_SERVICE_ID in data.unlocks:
+		return "Scrap Transfer service: certified (+%d once)" % SCRAP_SERVICE_BONUS
+	if _service_held:
+		return "Scrap Transfer service accepted; U retry bank"
+	if data.completed.is_empty():
+		return "Scrap Transfer service: bank a descent first"
+	return "Scrap Transfer (+%d): %s" % [SCRAP_SERVICE_BONUS, _scrap_service.description()]
 
 ## The same route must be physically completed with both bare and fitted
 ## equipment. Assistance variants and serviced/unserviced skids are not
@@ -245,9 +294,13 @@ func retry_pending_bank() -> bool:
 	return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.physical_keycode == KEY_U and event.pressed and not event.echo and not _bank_retry.is_empty():
-		retry_pending_bank()
-		get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.physical_keycode == KEY_U and event.pressed and not event.echo:
+		if not _bank_retry.is_empty():
+			retry_pending_bank()
+			get_viewport().set_input_as_handled()
+		elif _service_held:
+			_retry_service()
+			get_viewport().set_input_as_handled()
 
 ## For the world lane: only register purchase once real lift is provisioned.
 ## Until then the HUD does not advertise an inert paid feature.
@@ -330,6 +383,6 @@ func display_text() -> String:
 	var circuit := "Yard Circuit: %d/2 distinct descents • %s" % [data.completed.size(), "complete" if data.completed.size() == 2 else "+%d when complete" % CIRCUIT_BONUS]
 	var mastery := "Equipment Mastery: West %d/2 | East %d/2 (+%d each)" % [
 		[0,1,1,2][_route_equipment("west", data.bests)], [0,1,1,2][_route_equipment("east", data.bests)], VERSATILITY_BONUS]
-	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), progress,
+	return "Bank %d | Summit %s\n%s\n%s\n%s\n%s\n%s\n%s%s%s%s" % [data.balance, "earned" if data.summit_earned else "unearned", circuit, mastery, best_text, state, navigation_text(), _service_text(), progress,
 		("\n" + save_notice) if not save_notice.is_empty() else "",
 		("\n" + salvage.display_text()) if is_instance_valid(salvage) else ""]

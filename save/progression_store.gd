@@ -4,6 +4,7 @@ const VERSION := 2
 const LEGACY_VERSION := 1
 const ROUTES := ["west", "east"]
 const LIFT_ID := "yard_freight_lift"
+const SCRAP_SERVICE_ID := "yard_scrap_service"
 const MAX_POINTS := 1000000000
 const MAX_BYTES := 32768
 
@@ -45,7 +46,9 @@ static func normalize(data: Variant) -> Dictionary:
 		var normalized_key: String = key + ":legacy" if data.version == LEGACY_VERSION else key
 		result.bests[normalized_key] = int(data.bests[key])
 	for key in data.unlocks:
-		if key != LIFT_ID or key in result.unlocks or result.completed.is_empty():
+		if key not in [LIFT_ID, SCRAP_SERVICE_ID] or key in result.unlocks or result.completed.is_empty():
+			return {}
+		if key == SCRAP_SERVICE_ID and data.version == LEGACY_VERSION:
 			return {}
 		result.unlocks.append(key)
 	if not result.summit_earned and (not result.completed.is_empty() or result.balance > 0 or not result.unlocks.is_empty()):
