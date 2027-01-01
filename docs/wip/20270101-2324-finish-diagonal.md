@@ -1,0 +1,11 @@
+# Finish diagonal transfer — ordinary gallery return
+
+A five-metre-plus diagonal grade beyond the finish apron connects the existing west-sided finish to the existing Sorting Gallery south ramp. It offers a shorter geometric path than the old double turn, while retaining the normal broad route. It is not a new scoring path or powered shortcut. The existing summit, entry, exits, gallery stations, salvaged components, machinery and both separately launchable vehicles are untouched. The shallow ramp rises from 0 to 0.455 m, matching the authored gallery elevation; its two diegetic green signs cue the cut-through and early braking before the merge. No altered motor forces, pose writes, teleports or disabled collisions.
+
+Native DevRig Godot 4.8 stable / Rapier3D 0.36.2, headless fixed 60 Hz. Exact base #3 6c47890db2fb3281044f7135d872b21989fca59d; all 67 runtime raw Git blobs checked. Both candidate and stock use the same ordinary keyboard fixture initialized on the already-existing finish surface, not a complete descent replay.
+
+- Stock straight diagonal reaches unsupported void at tick 192, min centre y -1.0565 m, no gallery contact. Matched final test 3/3.
+- Candidate W from the same finish pose with early Shift brake cue, 584/584 supported ticks, 414 new grade and 257 actual gallery contacts, peak 4.5936 m/s, min centre y 0.71985 m; settles at (-25.4063,1.2856,-94.9390). No catch, route-marker payout or recovery. Ordinary G+A low-speed pivot and W+T precision onward continue along existing gallery rise, 719 actual wheel contacts and endpoint (-24.7586,1.6183,-90.1879), same body RID, upright 0.99889 and zero recoveries. Candidate 7/7, including original markers and sign anchors.
+- Continuous high-speed full-power turning was also attempted and did not reliably carry beyond the merge (one run stalled near the old curb, another still supported at z -93.3 but tipped). Do not advertise an effortless uninterrupted race line or faster time. The qualified path is a simpler rolling approach with an intentional brake-and-turn at the marked grade; no claim of human play, graphical quality, full route time or a tripod change.
+
+Reproduce in a fresh isolated profile: `godot --headless --fixed-fps 60 --path . --script res://tests/finish_diagonal_test.gd`. The --stock user argument is only for the exact previous source.

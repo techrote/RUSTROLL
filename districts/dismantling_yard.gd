@@ -229,6 +229,19 @@ func _build() -> void:
 	_deck("gallery_finish_link", Vector3(-7, 0, -110), Vector3(-23, 0, -110), 9, "deck")
 	_deck("gallery_south_turn", Vector3(-23, 0, -114), Vector3(-23, 0, -103), 10, "deck")
 	_deck("gallery_south_ramp", Vector3(-23, 0, -103), Vector3(-23, 1.05, -88), 8, "rust")
+	# A rolling cut-through beyond both existing exit markers, not a new
+	# descent/credit gate. Its endpoint matches the actual south-rise height.
+	# The broad old turn remains available for slower, deliberate departures.
+	_deck("finish_diagonal", Vector3(-8,0,-105.5), Vector3(-23,.455,-96.5), 5.8, "grate")
+	var finish_sign_group:=Node3D.new()
+	finish_sign_group.name="FinishDiagonalWayfinding"
+	add_child(finish_sign_group)
+	var finish_stencil=preload("res://world/yard_wayfinding.gd")
+	for entry in [["DiagonalEntry",.22,"GALLERY / CUT THROUGH"],["DiagonalMerge",.72,"BRAKE / TURN NORTH"]]:
+		var sign=finish_stencil.new()
+		sign.name=entry[0]
+		finish_sign_group.add_child(sign)
+		sign.configure(entry[0],"finish_diagonal",surfaces["finish_diagonal"],entry[1],0.,true,entry[2],Color("#b5e0b3"))
 	_deck("gallery_sorting", Vector3(-23, 1.05, -88), Vector3(-23, 1.05, -66), 9, "grate")
 	_deck("gallery_north_ramp", Vector3(-23, 1.05, -66), Vector3(-23, -0.65, -48), 8, "rust")
 	_deck("gallery_low_tunnel", Vector3(-23, -0.65, -48), Vector3(-23, -0.65, -24), 9, "iron")
