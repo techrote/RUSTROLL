@@ -13,6 +13,7 @@ const SCRAP_SERVICE_BONUS := 20
 const ReclaimerService = preload("res://progression/reclaimer_service.gd")
 const RECLAIMER_SERVICE_BONUS := 15
 const CollectorService = preload("res://progression/collector_service.gd")
+const DescentTricks = preload("res://progression/descent_tricks.gd")
 const COLLECTOR_SERVICE_BONUS := 20
 const LIFT_PRICE := 30
 const CIRCUIT_BONUS := 25
@@ -44,6 +45,7 @@ var _reclaimer := ReclaimerService.new()
 var _reclaimer_held := false
 var _collector := CollectorService.new()
 var _collector_held := false
+var _tricks := DescentTricks.new()
 
 func bind(yard: Node3D, robot: Node3D, custom_save_path := "user://rustroll-progression-v1.json") -> bool:
 	if _bound or not yard.has_signal("marker_reached") or not robot.has_signal("motion_sample") or not robot.has_signal("recovery_started") or not robot.has_signal("part_fitted") or not robot.has_signal("part_detached"):
@@ -108,6 +110,7 @@ func _clear_attempt(message: String) -> void:
 	_has_summit = false
 	_run.clear()
 	_pending.clear()
+	_tricks = DescentTricks.new()
 	state = message
 	changed.emit()
 
@@ -149,6 +152,8 @@ func _on_marker(id: String, kind: String, snapshot: Dictionary) -> void:
 		return
 	for route_id in Store.ROUTES:
 		if id == "yard_" + route_id + "_entry" and kind == "route_entry" and _has_summit and _run.is_empty():
+			_tricks = DescentTricks.new()
+			_tricks.observe(snapshot, 0.0)
 			_run = {"route": route_id, "profile": _profile(), "last_pos": snapshot.position,
 				"last_tick": snapshot.tick, "frontier_z": minf(snapshot.position.z, ENTRY_Z),
 				"meters": 0.0, "peak": 0.0, "grounded": 0}
@@ -198,8 +203,10 @@ func _on_motion(snapshot: Dictionary) -> void:
 	# Only new furthest down-course progress counts; repeating stationary
 	# tricks or rocking back/forth cannot add points.
 	var new_z := minf(pos.z, _run.frontier_z)
+	var advance: float = _run.frontier_z - new_z
+	_tricks.observe(snapshot, advance)
 	if new_z < _run.frontier_z:
-		_run.meters += _run.frontier_z - new_z
+		_run.meters += advance
 		_run.frontier_z = new_z
 	if snapshot.get("grounded", false):
 		_run.grounded += 1
@@ -528,13 +535,14 @@ func service_navigation_text(mode := "Auto") -> String:
 func _estimated_points() -> int:
 	if _run.is_empty():
 		return 0
-	return floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0)
+	return floori(_run.meters) + floori(minf(_run.peak, 20.0) * 2.0) + _tricks.points()
 
 func display_text() -> String:
 	var progress := ""
 	if not _run.is_empty():
 		var same_profile_best: int = data.bests.get("%s:%s" % [_run.route, _run.profile], 0)
 		progress = "\n%.1f m | %.1f m/s peak | Score est %d (not banked; PB %s)" % [_run.meters, _run.peak, _estimated_points(), str(same_profile_best) if same_profile_best > 0 else "-"]
+		progress += "\nTricks: grind %s | hop landing %s | pair +4 | bonus +%d (once per run)" % ["earned" if _tricks.earned_grind else "+6", "earned" if _tricks.earned_landing else "+5", _tricks.points()]
 	var setup := _profile()
 	var split := setup.split(":")
 	var west: int = data.bests.get("west:" + setup, 0)
