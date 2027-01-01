@@ -9,6 +9,7 @@ const Weighbridge = preload("res://machinery/weighbridge.gd")
 const InspectionGate = preload("res://machinery/inspection_gate.gd")
 const ScrapShuttle = preload("res://machinery/scrap_shuttle.gd")
 const BankedLink = preload("res://world/banked_link.gd")
+const ServiceShutter = preload("res://machinery/service_shutter.gd")
 signal marker_reached(marker_id: String, kind: String, snapshot: Dictionary)
 const DISTRICT_ID := "dismantling_yard"
 const START := Vector3(0, 0.95, 4)
@@ -24,6 +25,7 @@ var inspection_gate: Node3D
 var scrap_shuttle: Node3D
 var reclaimer_drum: RigidBody3D
 var banked_link: Node3D
+var service_shutter: Node3D
 
 func _ready() -> void:
 	_make_palette()
@@ -291,6 +293,7 @@ func _build() -> void:
 	_build_scrap_transfer_court()
 	_build_reclaimer_roller()
 	_build_banked_link()
+	_build_service_shutter_alley()
 
 func _build_crane_graveyard() -> void:
 	# Alternate east return: a suspended scrapyard of crane gantries and a
@@ -726,3 +729,42 @@ func _build_banked_link() -> void:
 	banked_link.edge_material = palette.amber
 	banked_link.under_material = palette.rust
 	add_child(banked_link)
+
+
+# A new west service alley avoids the conveyor table's main approach.
+# A suspended, manually pushed leaf is an actual native passive barrier.
+# The broad return bends onto the old sorting table from the north.
+func _build_service_shutter_alley() -> void:
+	_deck("shutter_approach",Vector3(-3.8,0,27),Vector3(-12,0,27),7.2,"rust")
+	_deck("shutter_through",Vector3(-12,0,27),Vector3(-18,0,27),7.2,"deck")
+	_deck("shutter_outer_turn",Vector3(-18,0,23.5),Vector3(-18,0,33.2),13.8,"deck")
+	_deck("shutter_outer_lane",Vector3(-18,0,33),Vector3(-18,.05,41.8),12.8,"grate")
+	_deck("shutter_north_turn",Vector3(-18,.05,37.8),Vector3(-18,.05,45.0),13.8,"deck")
+	_deck("shutter_north_link",Vector3(-18,.05,41.8),Vector3(-3.5,.05,40.2),6.0,"rust")
+	service_shutter=ServiceShutter.new()
+	service_shutter.name="PassiveServiceShutter"
+	service_shutter.position=Vector3(-12,.82,23.65)
+	add_child(service_shutter)
+	# Paint the leaf's moving envelope and introduce a visual overhead door
+	# frame; fixed posts are beyond the usable lane.
+	for x in [-10.5,-13.5,-16.4]:
+		_box(self,Vector3(x,.024,27),Vector3(.16,.032,3.5),"amber")
+	for z in [22.9,31.1]:
+		_solid("shutter_guide_post",Transform3D(Basis.IDENTITY,Vector3(-12,1.1,z)),Vector3(.48,2.2,.48),"iron")
+		_box(self,Vector3(-12,2.2,z),Vector3(.68,.25,.68),"amber")
+	_box(self,Vector3(-12,4.0,27),Vector3(.56,.54,8.7),"rust")
+	_box(self,Vector3(-12,3.64,27),Vector3(.35,.16,3.0),"amber")
+	for x in [-15.,-11.,-7.]:
+		_box(self,Vector3(x,.075,41.8-(x+18.)*1.6/14.5),Vector3(.18,.03,2.5),"green")
+	var lamp:=OmniLight3D.new()
+	lamp.position=Vector3(-12,3.4,27)
+	lamp.light_color=Color("#e2b881")
+	lamp.light_energy=1.25
+	lamp.omni_range=9.0
+	add_child(lamp)
+	var outlet:=OmniLight3D.new()
+	outlet.position=Vector3(-10,3.1,41.2)
+	outlet.light_color=Color("#a6bd9c")
+	outlet.light_energy=1.1
+	outlet.omni_range=11.
+	add_child(outlet)
