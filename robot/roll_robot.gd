@@ -17,6 +17,11 @@ const OVERDRIVE_WHEEL_RATE := 26.0
 const OVERDRIVE_TORQUE := 58.0
 const MAX_DRIVE_TORQUE := 40.0
 const MAX_STEER_TORQUE := 110.0
+# Opt-in low-speed service-yard pivot. Same chassis yaw actuator and axle
+# reaction; contact gate and torque caps keep it out of travel and flight.
+const PIVOT_MAX_SPEED := 1.2
+const PIVOT_HEADING_RATE := 3.6
+const PIVOT_YAW_TORQUE := 150.0
 const MAX_BALANCE_TORQUE := 190.0
 # Target launch speed scales with charge and total fitted assembly mass.
 # A finite impulse cap prevents a heavy future mount magnifying energy.
@@ -63,6 +68,9 @@ var grind_exit_force := 0.0
 var command_slide := false
 var command_overdrive := false
 var overdrive_active := false
+var command_pivot := false
+var pivot_active := false
+var last_yaw_torque := 0.0
 var tyre_material: PhysicsMaterial
 var tilt := 0.0
 var assistance := 1.0
@@ -249,6 +257,9 @@ func set_slide_input(held: bool) -> void:
 func set_overdrive_input(held: bool) -> void:
 	command_overdrive = held
 
+func set_pivot_input(held: bool) -> void:
+	command_pivot = held
+
 func set_skid_input(held: bool) -> void:
 	command_skid = held
 
@@ -355,6 +366,9 @@ func release_drive_input() -> void:
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	command_pivot = false
+	pivot_active = false
+	last_yaw_torque = 0.0
 	command_skid = false
 	command_air_pitch = 0.0
 	command_righting = false
@@ -379,6 +393,9 @@ func spawn_at(pose: Transform3D) -> void:
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	command_pivot = false
+	pivot_active = false
+	last_yaw_torque = 0.0
 	command_skid = false
 	command_air_pitch = 0.0
 	last_air_pitch_torque = 0.0
@@ -438,7 +455,14 @@ func _physics_process(delta: float) -> void:
 	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
 	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
 	_update_grind(ground_hit, lean)
-	heading = heading.rotated(Vector3.UP, -steer * delta * lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1)))
+	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	var pivot_held := command_pivot if manual_input else Input.is_action_pressed("service_pivot")
+	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
+	# A deliberate slow turn on the supporting tyre, not a racing yaw boost,
+	# an airborne spin, a slide or a recovery override.
+	pivot_active = pivot_held and support and not brake and not sliding and not slide_held and not hop and not hop_was_held and not righting_held and absf(throttle) < 0.05 and absf(steer) > 0.05 and planar_speed <= PIVOT_MAX_SPEED and core.global_basis.y.dot(Vector3.UP) > 0.85
+	var heading_rate := PIVOT_HEADING_RATE if pivot_active else lerpf(1.9, 0.68, clampf(planar_speed / 10.0, 0, 1))
+	heading = heading.rotated(Vector3.UP, -steer * delta * heading_rate)
 	heading.y = 0.0
 	heading = heading.normalized()
 	var axis := core.global_basis.x.normalized()
@@ -450,12 +474,12 @@ func _physics_process(delta: float) -> void:
 	# High ratio requires the actual supporting tyre, deliberate forward drive
 	# and held H. Brake, slide, reverse and flight retain their normal modes.
 	var overdrive_held := command_overdrive if manual_input else Input.is_action_pressed("overdrive")
-	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and support
 	var target_rate := -throttle * (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
-	if brake:
+	if brake or pivot_active:
 		target_rate = 0.0
 	var motor := 0.0
-	if brake or absf(throttle) > 0.01:
+	if brake or pivot_active or absf(throttle) > 0.01:
 		var torque_cap := OVERDRIVE_TORQUE if overdrive_active else MAX_DRIVE_TORQUE
 		motor = clampf((target_rate - relative_rate) * 6.0, -torque_cap, torque_cap)
 	# No regenerative braking against a downhill overrun while this mode is
@@ -485,7 +509,6 @@ func _physics_process(delta: float) -> void:
 		wheel.apply_torque(-axis * last_air_pitch_torque)
 	last_righting_torque = Vector3.ZERO
 	var upright := core.global_basis.y.dot(Vector3.UP)
-	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
 	righting_contact_read = wheel.get_contact_count() > 0 or core.get_contact_count() > 0
 	var eligible := righting_contact_read and planar_speed < RIGHTING_MAX_SPEED and absf(core.linear_velocity.y) < 1.0 and absf(throttle) < 0.15
 	if not righting_held:
@@ -507,11 +530,14 @@ func _physics_process(delta: float) -> void:
 		core.apply_torque(last_righting_torque)
 	core.apply_torque(balance_torque.limit_length(MAX_BALANCE_TORQUE))
 	var yaw_error := actual_forward.cross(heading).y
-	var yaw_motor := clampf(yaw_error * 145.0 - core.angular_velocity.y * 24.0, -MAX_STEER_TORQUE, MAX_STEER_TORQUE)
-	core.apply_torque(Vector3.UP * yaw_motor * (0.2 if not grounded else 1.0))
+	var yaw_cap := PIVOT_YAW_TORQUE if pivot_active else MAX_STEER_TORQUE
+	var yaw_gain := 230.0 if pivot_active else 145.0
+	var yaw_damping := 20.0 if pivot_active else 24.0
+	var yaw_motor := clampf(yaw_error * yaw_gain - core.angular_velocity.y * yaw_damping, -yaw_cap, yaw_cap)
+	last_yaw_torque = yaw_motor * (0.2 if not grounded else 1.0)
+	core.apply_torque(Vector3.UP * last_yaw_torque)
 	# Charge only against a real supporting wheel contact, not a nearby
 	# floor underneath a side scrape. Lost contact cancels stored charge.
-	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
 	if not support:
 		charge = 0.0
 	if support and hop:
@@ -547,7 +573,7 @@ func get_motion_snapshot() -> Dictionary:
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
 		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"overdrive": overdrive_active, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"overdrive": overdrive_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,
