@@ -7,6 +7,7 @@ signal shortcut_unlocked(shortcut_id: String)
 const Store = preload("res://save/progression_store.gd")
 const Salvage = preload("res://inventory/yard_salvage.gd")
 const NavigationCue = preload("res://ui/navigation_cue.gd")
+const ServiceNavigation = preload("res://ui/service_navigation.gd")
 const ScrapService = preload("res://progression/scrap_service.gd")
 const SCRAP_SERVICE_BONUS := 20
 const ReclaimerService = preload("res://progression/reclaimer_service.gd")
@@ -456,6 +457,73 @@ func navigation_text() -> String:
 	if _has_entry:
 		return "Summit bearing: " + _marker_bearing("yard_summit")
 	return "Climb entry bearing: " + _marker_bearing("yard_entry")
+
+## Optional passport compass. Auto follows actual prerequisites; certified
+## services may be selected for practice without rearming their observers.
+## No scoring state or durable data is changed by selecting or reading a cue.
+func service_navigation_text(mode := "Auto") -> String:
+	if not _bound or not is_instance_valid(_yard) or not is_instance_valid(_robot):
+		return "Track: unavailable"
+	if not save_ok:
+		return "Track: save unavailable; service credit disabled"
+	if not _bank_retry.is_empty() or not _pending.is_empty():
+		return "Track: resolve descent bank first"
+	if _service_held or _reclaimer_held or _collector_held:
+		return "Track: service accepted; U retries bank"
+	if data.completed.is_empty():
+		return "Track: bank a descent first"
+	var selected: String = mode
+	if mode == "Auto":
+		if not _run.is_empty() or _has_summit or _has_entry:
+			return "Track: complete current descent"
+		# Do not redirect a started physical service to an optional purchase.
+		# Stage zero can arm while far away; only a subsequent witnessed
+		# stage establishes an in-progress service.
+		if Store.SCRAP_SERVICE_ID not in data.unlocks and _scrap_service.stage > 0:
+			selected = "Scrap"
+		elif Store.SCRAP_SERVICE_ID in data.unlocks and Store.RECLAIMER_SERVICE_ID not in data.unlocks and _reclaimer.stage > 0:
+			selected = "Reclaimer"
+		elif Store.RECLAIMER_SERVICE_ID in data.unlocks and Store.COLLECTOR_SERVICE_ID not in data.unlocks and _collector.stage > 0:
+			selected = "Collector"
+		elif Store.LIFT_ID not in data.unlocks and data.balance >= LIFT_PRICE:
+			selected = "Freight"
+		elif Store.SCRAP_SERVICE_ID not in data.unlocks:
+			selected = "Scrap"
+		elif Store.RECLAIMER_SERVICE_ID not in data.unlocks:
+			selected = "Reclaimer"
+		elif Store.COLLECTOR_SERVICE_ID not in data.unlocks:
+			selected = "Collector"
+		else:
+			return "Track: service passport complete; select practice with P"
+	var stage := 0
+	var next_span := 0
+	var certified := false
+	match selected:
+		"Scrap":
+			certified = Store.SCRAP_SERVICE_ID in data.unlocks
+			stage = 0 if certified else _scrap_service.stage
+		"Reclaimer":
+			if Store.SCRAP_SERVICE_ID not in data.unlocks:
+				return "Track Reclaimer: certify Scrap Transfer first"
+			certified = Store.RECLAIMER_SERVICE_ID in data.unlocks
+			stage = 0 if certified else _reclaimer.stage
+		"Collector":
+			if Store.RECLAIMER_SERVICE_ID not in data.unlocks:
+				return "Track Collector: certify Reclaimer first"
+			certified = Store.COLLECTOR_SERVICE_ID in data.unlocks
+			stage = 0 if certified else _collector.stage
+			next_span = _collector.next_span
+		"Freight":
+			if not is_instance_valid(_yard.freight_lift):
+				return "Track Freight: unavailable"
+			if Store.LIFT_ID in data.unlocks:
+				return "Track Freight: restored • " + ServiceNavigation.waypoint(_yard, _robot, selected, stage)
+			if data.balance < LIFT_PRICE:
+				return "Track Freight: %d/%d banked; earn another descent" % [data.balance, LIFT_PRICE]
+		_:
+			return "Track: unavailable"
+	var prefix := "Track " + selected + (": certified practice • " if certified else ": ")
+	return prefix + ServiceNavigation.waypoint(_yard, _robot, selected, stage, next_span)
 
 func _estimated_points() -> int:
 	if _run.is_empty():
