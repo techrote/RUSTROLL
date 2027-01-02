@@ -12,6 +12,9 @@ const CoreScript = preload("res://robot/player_core.gd")
 const ChargeFeedback = preload("res://robot/roll_charge_feedback.gd")
 const RADIUS := 0.72
 const MAX_WHEEL_RATE := 17.0
+# Optional held precision drive for the fictional one-wheel game. Reuse
+# the same native torque pair and normal tyre, at a slower target rate.
+const PRECISION_WHEEL_RATE := 4.6
 # Optional high-drive arcade setting: stronger bounded motor, longer rate;
 # overrun coasts rather than regeneratively dragging.
 const OVERDRIVE_WHEEL_RATE := 26.0
@@ -30,6 +33,8 @@ const MAX_HOP_IMPULSE := 145.0
 const HOP_FULL_SPEED := 3.65
 const HOP_SHORT_SPEED := 0.82
 const HOP_NORMAL_BLEND := 0.35
+# Held charge may bridge a tiny native seam, not a flight or delayed jump.
+const HOP_CONTACT_GRACE := 0.15
 # Midair only pitch trim via axle reaction: bounded torque exchange, not
 # pose correction; normal pitch balancing resumes on release or contact.
 const AIR_PITCH_LIMIT := 0.36
@@ -61,8 +66,13 @@ var heading := Vector3.FORWARD
 var grounded := false
 var charge := 0.0
 var hop_was_held := false
+var hop_contact_age := 0.0
+var hop_support := false
 var brake := false
 var sliding := false
+var _regrip_active := false
+var _regrip_friction := ROLL_GRIP
+var slide_coast_active := false
 var grinding := false
 var grind_surface := ""
 var grind_guide_force := 0.0
@@ -70,6 +80,7 @@ var grind_exit_force := 0.0
 var command_slide := false
 var command_overdrive := false
 var overdrive_active := false
+var precision_active := false
 var command_pivot := false
 var pivot_active := false
 var last_yaw_torque := 0.0
@@ -300,7 +311,11 @@ func _update_skid(wanted: bool) -> void:
 	_position_skid(mount_to)
 	skid_deployed = wanted
 
-func _set_sliding(value: bool) -> void:
+func _set_sliding(value: bool, keep_regrip: bool = false) -> void:
+	if not keep_regrip:
+		_regrip_active = false
+		_regrip_friction = ROLL_GRIP
+	slide_coast_active = false
 	sliding = value
 	if not sliding:
 		_clear_grind()
@@ -308,7 +323,7 @@ func _set_sliding(value: bool) -> void:
 
 func _update_grip() -> void:
 	if is_instance_valid(tyre_material):
-		var friction := GRIND_GRIP if grinding else (SLIDE_GRIP if sliding else ROLL_GRIP)
+		var friction := GRIND_GRIP if grinding else (SLIDE_GRIP if sliding else (_regrip_friction if _regrip_active else ROLL_GRIP))
 		if not is_equal_approx(tyre_material.friction, friction):
 			tyre_material.friction = friction
 
@@ -367,10 +382,14 @@ func release_drive_input() -> void:
 	command_steer = 0.0
 	command_lean = 0.0
 	command_hop = false
+	charge = 0.0
+	hop_was_held = false
+	hop_contact_age = 0.0
 	command_brake = false
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	precision_active = false
 	command_pivot = false
 	pivot_active = false
 	last_yaw_torque = 0.0
@@ -400,6 +419,7 @@ func spawn_at(pose: Transform3D) -> void:
 	command_slide = false
 	command_overdrive = false
 	overdrive_active = false
+	precision_active = false
 	command_pivot = false
 	pivot_active = false
 	last_yaw_torque = 0.0
@@ -428,6 +448,8 @@ func _finish_recovery(pose: Transform3D) -> void:
 	heading = -pose.basis.z
 	charge = 0.0
 	hop_was_held = false
+	hop_contact_age = 0.0
+	hop_support = false
 	last_hop_impulse = 0.0
 	last_hop_direction = Vector3.ZERO
 	hop_surface = ""
@@ -460,9 +482,26 @@ func _physics_process(delta: float) -> void:
 	# Brake wins; a held key cannot keep reduced friction through air or a bail.
 	var slide_held := command_slide if manual_input else Input.is_action_pressed("slide")
 	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
-	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
-	_update_grind(ground_hit, lean)
 	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	var next_slide := slide_held and grounded and not brake and planar_speed >= slide_speed
+	# Fictional one-wheel game: a fast sideways release should regain
+	# grip gradually rather than instantaneously catching the chassis.
+	# Straight/slow release and actual support loss remain immediate.
+	var side_speed := absf(Vector3(core.linear_velocity.x, 0, core.linear_velocity.z).dot(core.global_basis.x.normalized()))
+	if next_slide or not support:
+		_regrip_active = false
+		_regrip_friction = ROLL_GRIP
+	elif sliding and planar_speed > 3.5 and side_speed > 2.5:
+		_regrip_active = true
+		_regrip_friction = tyre_material.friction
+	if _regrip_active:
+		var relax := 1.0 - clampf(side_speed / 4.0, 0.0, 1.0)
+		_regrip_friction = move_toward(_regrip_friction, ROLL_GRIP, delta * lerpf(0.16, 0.95, relax))
+		if is_equal_approx(_regrip_friction, ROLL_GRIP):
+			_regrip_active = false
+	_set_sliding(next_slide, true)
+	_update_grind(ground_hit, lean)
+	hop_support = support
 	var pivot_held := command_pivot if manual_input else Input.is_action_pressed("service_pivot")
 	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
 	# A deliberate slow turn on the supporting tyre, not a racing yaw boost,
@@ -481,8 +520,13 @@ func _physics_process(delta: float) -> void:
 	# High ratio requires the actual supporting tyre, deliberate forward drive
 	# and held H. Brake, slide, reverse and flight retain their normal modes.
 	var overdrive_held := command_overdrive if manual_input else Input.is_action_pressed("overdrive")
-	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and support
-	var target_rate := -throttle * (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
+	# Hold T for deliberate slower contact travel (including reverse). No
+	# synthetic speed clamp; tyre slip/grade still determine real movement.
+	# Brake, pivot, slide, hop or loss of support disable this optional mode.
+	precision_active = not manual_input and Input.is_action_pressed("precision_drive") and absf(throttle) > 0.05 and support and not brake and not sliding and not slide_held and not pivot_active and not hop and not hop_was_held
+	overdrive_active = overdrive_held and throttle > 0.05 and not brake and not sliding and support and not precision_active
+	var rate_limit := PRECISION_WHEEL_RATE if precision_active else (OVERDRIVE_WHEEL_RATE if overdrive_active else MAX_WHEEL_RATE)
+	var target_rate := -throttle * rate_limit
 	if brake or pivot_active:
 		target_rate = 0.0
 	var motor := 0.0
@@ -493,6 +537,14 @@ func _physics_process(delta: float) -> void:
 	# held. The ordinary brake remains authoritative; only the axle torque pair acts.
 	if overdrive_active:
 		motor = minf(motor, 0.0)
+	# A held slide is a coast-through transition, not an automatic speed
+	# governor. Keep forward/reverse drive available below target, but do
+	# not apply motor torque against an already faster matching spin.
+	# Deliberate brake retains its full opposed torque.
+	if sliding and support and not brake and absf(throttle) > 0.01:
+		slide_coast_active = motor * throttle > 0.0
+		motor = minf(motor, 0.0) if throttle > 0.0 else maxf(motor, 0.0)
+
 	last_drive_torque = motor
 	wheel.apply_torque(axis * motor)
 	core.apply_torque(-axis * motor)
@@ -543,12 +595,17 @@ func _physics_process(delta: float) -> void:
 	var yaw_motor := clampf(yaw_error * yaw_gain - core.angular_velocity.y * yaw_damping, -yaw_cap, yaw_cap)
 	last_yaw_torque = yaw_motor * (0.2 if not grounded else 1.0)
 	core.apply_torque(Vector3.UP * last_yaw_torque)
-	# Charge only against a real supporting wheel contact, not a nearby
-	# floor underneath a side scrape. Lost contact cancels stored charge.
-	if not support:
-		charge = 0.0
-	if support and hop:
-		charge = minf(1.0, charge + delta * 1.5)
+	# Charge only against actual supporting wheel contact. A continuously
+	# held pre-earned charge can survive a tiny seam without accruing in
+	# air. A long loss or release off support cancels; no aerial launch.
+	if support:
+		hop_contact_age = 0.0
+		if hop:
+			charge = minf(1.0, charge + delta * 1.5)
+	else:
+		hop_contact_age += delta
+		if not hop or not hop_was_held or hop_contact_age > HOP_CONTACT_GRACE:
+			charge = 0.0
 	if hop_was_held and not hop:
 		if support and charge > 0.02:
 			var total_mass := core.mass + wheel.mass
@@ -581,8 +638,8 @@ func get_motion_snapshot() -> Dictionary:
 		"velocity": core.linear_velocity, "speed": core.linear_velocity.length(),
 		"wheel_rate": wheel.angular_velocity.dot(core.global_basis.x),
 		"grounded": grounded, "lean": tilt, "upright": core.global_basis.y.dot(Vector3.UP),
-		"charge": charge, "power": last_drive_torque, "brake": brake,
-		"overdrive": overdrive_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "grinding": grinding, "grind_surface": grind_surface,
+		"charge": charge, "hop_support": hop_support, "hop_contact_age": hop_contact_age, "power": last_drive_torque, "brake": brake,
+		"overdrive": overdrive_active, "precision": precision_active, "pivot": pivot_active, "yaw_torque": last_yaw_torque, "sliding": sliding, "slide_coast": slide_coast_active, "grinding": grinding, "grind_surface": grind_surface,
 		"grind_guide_force": grind_guide_force, "grind_exit_force": grind_exit_force, "tyre_friction": tyre_material.friction,
 		"hop_count": hops, "last_hop_impulse": last_hop_impulse,
 		"last_hop_direction": last_hop_direction, "hop_surface": hop_surface,

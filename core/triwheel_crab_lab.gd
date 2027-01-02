@@ -2,6 +2,8 @@ extends Node3D
 const Crab = preload("res://robot/triwheel_crab.gd")
 const Course = preload("res://robot/triwheel_crab_course.gd")
 const Backend = preload("res://core/backend_probe.gd")
+const ExchangeProgress = preload("res://progression/triwheel_exchange_progress.gd")
+var exchange_progress:=ExchangeProgress.new()
 var robot: Node3D
 var camera: Camera3D
 var telemetry: Label
@@ -73,6 +75,7 @@ func _set_course_mode(narrow: bool) -> void:
 	narrow_course = narrow
 	if narrow_course:
 		course_nodes.append(Course.build_narrow_passage(self))
+		course_nodes.append(Course.build_stance_exchange(self))
 	else:
 		course_nodes.append(Course.build(self, true, true))
 		course_nodes.append(Course.build_clearance(self, true))
@@ -96,6 +99,13 @@ func _spawn_crab(articulated: bool) -> void:
 	robot.curve_drive = curved
 	robot.stance_gearing = geared
 	add_child(robot)
+	exchange_progress.bind(robot,narrow_course)
+
+func _physics_process(_delta:float)->void:
+	if narrow_course and is_instance_valid(robot):exchange_progress.sample(robot,Engine.get_physics_frames())
+
+func exchange_snapshot()->Dictionary:
+	return exchange_progress.snapshot()
 func _mark(pos: Vector3, size: Vector3) -> void:
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -195,11 +205,12 @@ func _process(delta: float) -> void:
 	_draw_support(s)
 	var support: Vector3i = s.support_contacts
 	var margin := ("%.2f m" % s.support_margin) if s.support_margin_valid else "not triangulated"
-	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\n7/8/9 recall wide/mid/narrow; fine adjust with Z/X\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance gate (Z). Track 2 S: narrow slot (X). Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
+	telemetry.text = "RUSTROLL | EXPERIMENTAL TRIWHEEL CRAB | RAPIER VERIFIED\nWASD six-direction translation, Q/E spin, 1 equal drive, 2 opposing pair\nHold C to coast zero-rate discs, release to brake; R resets lab\nPhysical grade toward -Z / W; T toggles idle-disc low-grip experiment [%s]\nV swaps articulated/fixed chassis (fresh spawn) [%s]; Z widen/lower, X narrow/raise\n7/8/9 recall wide/mid/narrow; fine adjust with Z/X\nH heading assist [%s]; J curved drive [%s] (articulated only)\nTrack 1 S: low clearance (7). Track 2 S: narrow slot (9), change bay (7)\nTrack 2: low beam, crest, descent. Hold/release Space for stance spring-hop [%s]\nStance target %.2f actual angles %s deg\n%.2f m/s  |  upright %.3f  |  contacts %d / %d / %d\nSupport %d / %d / %d | stance margin %s (static proxy); G view support [%s]\nDemand %s rad/s   actual %s rad/s" % [
 		"ON" if robot.low_scrub else "OFF", "ARTICULATED" if robot.variable_stance else "FIXED", "ON" if robot.heading_assist else "OFF", "ACTIVE" if s.curve_active else ("ON" if robot.curve_drive else "OFF"), s.hop_status, s.stance_target, str((s.stance_angles * (180.0 / PI)).snapped(Vector3.ONE)), s.velocity.length(), s.upright, c[0], c[1], c[2], support.x, support.y, support.z, margin, "ON" if support_overlay_enabled else "OFF", str(s.requested.snapped(Vector3.ONE * 0.1)), str(s.rates.snapped(Vector3.ONE * 0.1))]
 	telemetry.text += "\nK stance gearing [%s] | planar demand x%.2f" % [("ON" if robot.variable_stance else "FIXED / INACTIVE") if robot.stance_gearing else "OFF",s.gear_scale]
 	telemetry.text += "\nRMB drag camera | wheel zoom | F reset view (WASD remains body-relative)"
-	telemetry.text += "\nN switches track (fresh spawn): %s" % ("NARROW SLOT" if narrow_course else "GRADE / LOW BEAM")
+	telemetry.text += "\nN switches track (fresh spawn): %s" % ("STANCE EXCHANGE" if narrow_course else "GRADE / LOW BEAM")
+	if narrow_course:telemetry.text+="\n"+exchange_progress.hint()
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.echo and event.physical_keycode == KEY_SPACE and is_instance_valid(robot):
 		if event.pressed:
