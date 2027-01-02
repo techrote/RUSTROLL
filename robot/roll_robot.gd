@@ -70,6 +70,8 @@ var hop_contact_age := 0.0
 var hop_support := false
 var brake := false
 var sliding := false
+var _regrip_active := false
+var _regrip_friction := ROLL_GRIP
 var slide_coast_active := false
 var grinding := false
 var grind_surface := ""
@@ -309,7 +311,10 @@ func _update_skid(wanted: bool) -> void:
 	_position_skid(mount_to)
 	skid_deployed = wanted
 
-func _set_sliding(value: bool) -> void:
+func _set_sliding(value: bool, keep_regrip: bool = false) -> void:
+	if not keep_regrip:
+		_regrip_active = false
+		_regrip_friction = ROLL_GRIP
 	slide_coast_active = false
 	sliding = value
 	if not sliding:
@@ -318,7 +323,7 @@ func _set_sliding(value: bool) -> void:
 
 func _update_grip() -> void:
 	if is_instance_valid(tyre_material):
-		var friction := GRIND_GRIP if grinding else (SLIDE_GRIP if sliding else ROLL_GRIP)
+		var friction := GRIND_GRIP if grinding else (SLIDE_GRIP if sliding else (_regrip_friction if _regrip_active else ROLL_GRIP))
 		if not is_equal_approx(tyre_material.friction, friction):
 			tyre_material.friction = friction
 
@@ -477,9 +482,25 @@ func _physics_process(delta: float) -> void:
 	# Brake wins; a held key cannot keep reduced friction through air or a bail.
 	var slide_held := command_slide if manual_input else Input.is_action_pressed("slide")
 	var slide_speed := SLIDE_EXIT_SPEED if sliding else SLIDE_ENTRY_SPEED
-	_set_sliding(slide_held and grounded and not brake and planar_speed >= slide_speed)
-	_update_grind(ground_hit, lean)
 	var support: bool = grounded and ground_hit.collider in wheel.get_colliding_bodies()
+	var next_slide := slide_held and grounded and not brake and planar_speed >= slide_speed
+	# Fictional one-wheel game: a fast sideways release should regain
+	# grip gradually rather than instantaneously catching the chassis.
+	# Straight/slow release and actual support loss remain immediate.
+	var side_speed := absf(Vector3(core.linear_velocity.x, 0, core.linear_velocity.z).dot(core.global_basis.x.normalized()))
+	if next_slide or not support:
+		_regrip_active = false
+		_regrip_friction = ROLL_GRIP
+	elif sliding and planar_speed > 3.5 and side_speed > 2.5:
+		_regrip_active = true
+		_regrip_friction = tyre_material.friction
+	if _regrip_active:
+		var relax := 1.0 - clampf(side_speed / 4.0, 0.0, 1.0)
+		_regrip_friction = move_toward(_regrip_friction, ROLL_GRIP, delta * lerpf(0.16, 0.95, relax))
+		if is_equal_approx(_regrip_friction, ROLL_GRIP):
+			_regrip_active = false
+	_set_sliding(next_slide, true)
+	_update_grind(ground_hit, lean)
 	hop_support = support
 	var pivot_held := command_pivot if manual_input else Input.is_action_pressed("service_pivot")
 	var righting_held := command_righting if manual_input else Input.is_action_pressed("self_right")
